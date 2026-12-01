@@ -34,6 +34,102 @@ manager:
   # -- Environment variables of the manager's container.
   extraEnv: []
 
+# The web UI of the manager: Engines and Streams, editing them as resources,
+# validating and testing streams, and tapping running streams. Every replica
+# serves it. With OIDC, the UI acts as the signed-in user through
+# impersonation, so the cluster's RBAC decides what each user may see and
+# change; the manager's service account gets the impersonate verb on users
+# and groups for that.
+ui:
+  # -- Serve the web UI.
+  enabled: false
+  # -- Port of the UI in the manager's pods.
+  port: 8443
+  # -- Sign-in: proxy, or none. With proxy, an oauth2-proxy sidecar signs users
+  # in with the OIDC provider of ui.oidc and passes the user on to the UI,
+  # which impersonates them (ADR 0022). With none, the UI uses the manager's
+  # own credentials; reach it with kubectl port-forward. Either way the UI
+  # itself listens on 127.0.0.1 only. oidc is the old name of proxy.
+  auth: proxy
+  # The OIDC provider that oauth2-proxy signs users in with.
+  oidc:
+    # -- Issuer URL of the OIDC provider.
+    issuerURL: ""
+    # -- Client ID of the UI at the provider.
+    clientID: ""
+    # -- Callback URL as registered at the provider, e.g.
+    # https://tram.example.com/oauth2/callback.
+    redirectURL: ""
+    # -- Scopes; default openid, email, profile and groups.
+    scopes: []
+    # -- Claim that names the impersonated user.
+    usernameClaim: email
+    # -- Claim that lists the impersonated groups.
+    groupsClaim: groups
+    # -- Prefix of user names; match the API server's --oidc-username-prefix,
+    # so RoleBindings for OIDC users apply.
+    usernamePrefix: ""
+    # -- Prefix of groups; match the API server's --oidc-groups-prefix.
+    groupsPrefix: ""
+  # -- Secret with the keys client-secret and cookie-secret (16, 24 or 32
+  # bytes). Without one, the chart creates it from clientSecret and a
+  # generated cookie secret.
+  existingSecret: ""
+  # -- OIDC client secret, if the chart creates the secret.
+  clientSecret: ""
+  # -- How long a sign-in lasts; oauth2-proxy refreshes the tokens meanwhile.
+  sessionTTL: 8h
+  oauth2Proxy:
+    image:
+      # -- Image of the oauth2-proxy sidecar.
+      repository: quay.io/oauth2-proxy/oauth2-proxy
+      # -- Tag of the oauth2-proxy image.
+      tag: v7.15.6
+      # -- Pull policy of the oauth2-proxy image.
+      pullPolicy: IfNotPresent
+    # -- Port of oauth2-proxy in the manager's pods; the UI's service points
+    # to it.
+    port: 4180
+    # -- How often oauth2-proxy refreshes the tokens of a session.
+    cookieRefresh: 1h
+    # -- E-mail domains that may sign in; "*" leaves it to the provider and
+    # the cluster's RBAC.
+    emailDomains: ["*"]
+    # -- Addresses (CIDRs) of the reverse proxies in front, e.g. the ingress
+    # controller's, whose X-Forwarded-* headers oauth2-proxy trusts; empty
+    # trusts every address.
+    trustedProxyIPs: []
+    # -- More arguments for oauth2-proxy.
+    extraArgs: []
+    # -- Resources of the oauth2-proxy sidecar.
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+  service:
+    # -- Type of the UI's service.
+    type: ClusterIP
+    # -- Port of the UI's service.
+    port: 80
+    # -- Annotations of the UI's service.
+    annotations: {}
+  ingress:
+    # -- Create an Ingress for the UI. Serve it over HTTPS: oauth2-proxy marks
+    # its session cookie secure when redirectURL is https.
+    enabled: false
+    # -- Ingress class.
+    className: ""
+    # -- Annotations of the Ingress. The tap streams server-sent events;
+    # with ingress-nginx, set nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # and a long proxy-read-timeout.
+    annotations: {}
+    # -- Host of the UI.
+    host: ""
+    # -- TLS of the Ingress, e.g. [{secretName: tram-ui-tls, hosts: [tram.example.com]}].
+    tls: []
+
 serviceAccount:
   # -- Create the manager's service account.
   create: true

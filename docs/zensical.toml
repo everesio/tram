@@ -26,6 +26,7 @@ watch = [
   "../charts/tram/README.md",
   "../examples/config/README.md",
   "../examples/k8s/README.md",
+  "../examples/quickstart/README.md",
   "../examples/tests/README.md",
   "../cliff.toml",
 ]
@@ -34,6 +35,7 @@ nav = [
   { "Home" = "index.md" },
   { "Guide" = [
       { "Getting Started" = "guide/getting-started.md" },
+      { "Try TRAM in Kubernetes" = "guide/kubernetes-quickstart.md" },
       { "Streams" = "guide/streams.md" },
       { "Testing Streams" = "guide/testing.md" },
       { "Sending Data to TRAM" = "guide/sending-data.md" },
@@ -66,6 +68,7 @@ nav = [
           { "Broker" = "components/sinks/broker.md" },
           { "Buffer" = "components/sinks/buffer.md" },
           { "Debug" = "components/sinks/debug.md" },
+          { "No-op" = "components/sinks/no-op.md" },
           { "OTLP" = "components/sinks/otlp.md" },
       ] },
   ] },
@@ -76,6 +79,7 @@ nav = [
           { "Helm Chart" = "deployment/kubernetes/helm.md" },
           { "Engines" = "deployment/kubernetes/engines.md" },
           { "Storage for Buffers" = "deployment/kubernetes/storage.md" },
+          { "Web UI" = "deployment/kubernetes/ui.md" },
           { "Stream Resources" = "deployment/kubernetes/streams.md" },
       ] },
       { "Examples" = [
@@ -121,6 +125,10 @@ nav = [
           { "0017: Operations on Different Streams Run in Parallel" = "development/decisions/0017-parallel-stream-operations.md" },
           { "0018: Stream Resources Own Their Streams" = "development/decisions/0018-resources-own-their-streams.md" },
           { "0019: Tap Running Streams in the Core, Outside Their Spec" = "development/decisions/0019-tap-running-streams.md" },
+          { "0020: A Web UI in the Manager That Acts as Its User" = "development/decisions/0020-manager-web-ui.md" },
+          { "0021: The UI Reads and Writes Through a Proxied Kubernetes API" = "development/decisions/0021-ui-proxies-the-kubernetes-api.md" },
+          { "0022: An oauth2-proxy Signs Users In to the UI" = "development/decisions/0022-oauth2-proxy-signs-in-to-the-ui.md" },
+          { "0023: The Go Specs Are the Source of the Component Reference" = "development/decisions/0023-component-reference-from-go.md" },
       ] },
   ] },
 ]

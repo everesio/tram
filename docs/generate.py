@@ -45,6 +45,7 @@ RELEASES = "development/releases.md"
 # Title of every generated page, in the order of the navigation.
 TITLES = {
     GETTING_STARTED: "Getting Started",
+    "guide/kubernetes-quickstart.md": "Try TRAM in Kubernetes",
     STREAMS: "Streams",
     "guide/testing.md": "Testing Streams",
     "guide/sending-data.md": "Sending Data to TRAM",
@@ -60,6 +61,7 @@ TITLES = {
     "deployment/kubernetes/helm.md": "Helm Chart",
     "deployment/kubernetes/engines.md": "Engines",
     "deployment/kubernetes/storage.md": "Storage for Buffers",
+    "deployment/kubernetes/ui.md": "Web UI",
     "deployment/kubernetes/streams.md": "Stream Resources",
     "deployment/examples/streams.md": "Stream Examples",
     "deployment/examples/kubernetes.md": "Kubernetes Examples",
@@ -122,6 +124,7 @@ SECTIONS = {
         "Kubernetes Operator": (KUBERNETES, UNWRAP),
         "Engines": ("deployment/kubernetes/engines.md", UNWRAP),
         "Storage for buffers": ("deployment/kubernetes/storage.md", UNWRAP),
+        "The Web UI": ("deployment/kubernetes/ui.md", UNWRAP),
         "The Stream Resource": ("deployment/kubernetes/streams.md", UNWRAP),
         "Secrets": ("deployment/kubernetes/streams.md", False),
         "Config Maps": ("deployment/kubernetes/streams.md", False),
@@ -130,6 +133,9 @@ SECTIONS = {
     },
     "charts/tram/README.md": {
         "TRAM Helm Chart": ("deployment/kubernetes/helm.md", UNWRAP),
+    },
+    "examples/quickstart/README.md": {
+        "Try TRAM in Kubernetes": ("guide/kubernetes-quickstart.md", UNWRAP),
     },
     "examples/config/README.md": {
         "TRAM Example Configurations": ("deployment/examples/streams.md", UNWRAP),

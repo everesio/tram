@@ -126,6 +126,8 @@ tram manager [flags]
       --kubeconfig string                  Kubernetes config file
       --leader-elect[=true|false]          Let only one of several manager replicas work at a time (default true)
       --leader-election-namespace string   Namespace of the leader election lease (default the pod's namespace; required outside a cluster)
+      --ui-address string                  Address of the web UI, e.g. :8443 (default off)
+      --ui-auth string                     Authentication of the web UI: proxy trusts the oauth2-proxy in front and impersonates the user its headers name; none uses the manager's own credentials. Both need a loopback --ui-address (default "proxy")
       --watch-namespace strings            Namespaces whose Stream resources the manager labels, comma-separated (default all)
 ```
 

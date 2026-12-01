@@ -6,6 +6,10 @@
 
 version: '3'
 
+includes:
+  # TRAM in a local kind cluster with the web UI; see examples/quickstart.
+  quickstart: ./examples/quickstart/Taskfile.yml
+
 vars:
   BINARY: tram
   IMAGE: tram:dev
@@ -74,13 +78,37 @@ tasks:
     cmds:
       - go build -o {{.BINARY}} ./cmd/tram
 
+  ui:install:
+    desc: Install the dependencies of the manager's web UI (needs Node.js and pnpm)
+    dir: web
+    sources:
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+    cmds:
+      - pnpm install --frozen-lockfile
+
+  ui:build:
+    desc: Build the manager's web UI into the Go package that embeds it; build tram afterwards
+    deps: [ui:install]
+    dir: web
+    cmds:
+      - pnpm build
+
+  ui:dev:
+    desc: Serve the web UI with hot reload; it talks to `tram manager --ui-address=127.0.0.1:8443 --ui-auth=none`
+    deps: [ui:install]
+    dir: web
+    cmds:
+      - pnpm dev
+
   run:
     desc: Run the server locally (pass flags after --, e.g. -- --enable-file-sync)
     cmds:
       - go run ./cmd/tram server {{.CLI_ARGS}}
 
   generate:
-    desc: Regenerate protobuf, gRPC gateway and swagger code (buf), the Kubernetes CRD (controller-gen) and the CLI reference
+    desc: Regenerate protobuf, gRPC gateway and swagger code (buf), the Kubernetes CRD (controller-gen), the CLI reference and the UI's types of the CRDs
     preconditions:
       - sh: command -v buf
         msg: buf is missing; run `task tools`
@@ -88,6 +116,10 @@ tasks:
         msg: controller-gen is missing; run `task tools`
     cmds:
       - go generate ./...
+      # The web UI's TypeScript types of the CRDs controller-gen wrote.
+      - task: ui:install
+      - cmd: pnpm gen
+        dir: web
 
   tidy:
     desc: Tidy go.mod and go.sum
@@ -147,6 +179,19 @@ tasks:
         helm template tram charts/tram --namespace tram-system
         --set replicaCount=1 --set engineMetrics.podMonitor.enabled=true
         | kubeconform {{.KUBECONFORM_ARGS}} -skip PodMonitor
+      # The web UI behind its oauth2-proxy sidecar with an Ingress, then
+      # without sign-in.
+      - >-
+        helm template tram charts/tram --namespace tram-system
+        --set ui.enabled=true
+        --set ui.oidc.issuerURL=https://idp.example.com --set ui.oidc.clientID=tram
+        --set ui.oidc.redirectURL=https://tram.example.com/oauth2/callback
+        --set ui.oauth2Proxy.trustedProxyIPs[0]=10.0.0.0/8
+        --set ui.ingress.enabled=true --set ui.ingress.host=tram.example.com
+        | kubeconform {{.KUBECONFORM_ARGS}}
+      - >-
+        helm template tram charts/tram --namespace tram-system --set ui.enabled=true --set ui.auth=none
+        | kubeconform {{.KUBECONFORM_ARGS}}
 
   fmt:
     desc: Format the code with the formatters configured for golangci-lint (goimports, golines)
@@ -161,13 +206,24 @@ tasks:
       - task: test:e2e
 
   ci:
-    desc: Run what the CI workflows run, ci:lint, ci:test, ci:containers, ci:envtest and ci:chart, one after the other
+    desc: Run what the CI workflows run, ci:lint, ci:test, ci:containers, ci:envtest, ci:chart and ci:ui, one after the other
     cmds:
+      - task: ci:ui
       - task: ci:lint
       - task: ci:test
       - task: ci:containers
       - task: ci:envtest
       - task: ci:chart
+
+  ci:ui:
+    desc: Run the CI ui job - check the generated types of the CRDs, type-check and build the manager's web UI with the pnpm of web/package.json
+    dir: web
+    cmds:
+      - corepack pnpm install --frozen-lockfile
+      # The types of the CRDs are generated and committed; fail if stale.
+      - corepack pnpm gen
+      - git diff --exit-code -- src/gen
+      - corepack pnpm build
 
   ci:lint:
     desc: Run the CI lint job - install the pinned golangci-lint, then task lint and task vuln
@@ -283,7 +339,7 @@ tasks:
     cmds:
       - >-
         KUBEBUILDER_ASSETS="$(setup-envtest use {{.ENVTEST_K8S_VERSION}} -p path)"
-        go test -race -count=1 -parallel 4 {{.CLI_ARGS}} ./internal/adapters/k8scrd/
+        go test -race -count=1 -parallel 4 {{.CLI_ARGS}} ./internal/adapters/k8scrd/ ./internal/adapters/k8scrd/internal/ui/
 
   test:upgrade:
     desc: Upgrade TRAM from the latest release to this repository in a kind cluster and check that buffered events survive
