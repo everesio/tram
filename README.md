@@ -2,7 +2,11 @@
 [![Release](https://github.com/go-tram/tram/actions/workflows/release.yml/badge.svg)](https://github.com/go-tram/tram/actions/workflows/release.yml)
 [![CI](https://github.com/go-tram/tram/actions/workflows/ci.yml/badge.svg)](https://github.com/go-tram/tram/actions/workflows/ci.yml)
 
+[Public Documentation](https://gotram.dev)
+
 ![TRAM Logo](docs/assets/TRAM_background.png)
+
+
 
 # TRAM: A Lightweight, Extensible Data Pipeline Framework
 
