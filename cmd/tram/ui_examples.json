@@ -41,6 +41,17 @@
       "spec": {
         "url": "http://otel-collector:4318"
       }
+    },
+    "s3": {
+      "spec": {
+        "bucket": "telemetry",
+        "compression": "gzip",
+        "endpoint": "https://s3.example.com",
+        "filename_append_uuid": true,
+        "object_key": {
+          "logs": "'logs/' + timefmt('%Y/%m/%d') + '/'"
+        }
+      }
     }
   },
   "source": {

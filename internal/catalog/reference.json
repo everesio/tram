@@ -2804,6 +2804,312 @@
   },
   {
     "kind": "sink",
+    "type": "s3",
+    "fields": [
+      {
+        "name": "endpoint",
+        "type": "string",
+        "required": "Yes",
+        "description": "HTTP or HTTPS object storage endpoint, including its scheme"
+      },
+      {
+        "name": "bucket",
+        "type": "string",
+        "required": "Yes",
+        "description": "Existing destination bucket"
+      },
+      {
+        "name": "region",
+        "type": "string",
+        "required": "No",
+        "description": "S3 region when the endpoint requires one"
+      },
+      {
+        "name": "force_path_style",
+        "type": "bool",
+        "required": "No",
+        "default": "false",
+        "description": "Use path-style addressing (/bucket/key)"
+      },
+      {
+        "name": "credentials",
+        "type": "object",
+        "required": "No",
+        "description": "Static credentials. By default the sink reads AWS environment credentials"
+      },
+      {
+        "name": "object_key",
+        "type": "object",
+        "required": "Yes",
+        "description": "CEL key prefix expression for each signal to upload"
+      },
+      {
+        "name": "filename_extension",
+        "type": "string",
+        "required": "No",
+        "default": "pb",
+        "description": "Extension appended to generated object names"
+      },
+      {
+        "name": "filename_append_uuid",
+        "type": "bool",
+        "required": "No",
+        "default": "false",
+        "description": "Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time"
+      },
+      {
+        "name": "timeout",
+        "type": "string",
+        "required": "No",
+        "default": "5s",
+        "description": "Timeout for each object upload as a Go duration. Use 0s for no timeout"
+      },
+      {
+        "name": "compression",
+        "type": "string",
+        "required": "No",
+        "default": "none",
+        "description": "Payload compression, either none or gzip"
+      }
+    ],
+    "tables": [
+      {
+        "fields": [
+          {
+            "name": "endpoint",
+            "type": "string",
+            "required": "Yes",
+            "description": "HTTP or HTTPS object storage endpoint, including its scheme"
+          },
+          {
+            "name": "bucket",
+            "type": "string",
+            "required": "Yes",
+            "description": "Existing destination bucket"
+          },
+          {
+            "name": "region",
+            "type": "string",
+            "required": "No",
+            "description": "S3 region when the endpoint requires one"
+          },
+          {
+            "name": "force_path_style",
+            "type": "bool",
+            "required": "No",
+            "default": "false",
+            "description": "Use path-style addressing (/bucket/key)"
+          },
+          {
+            "name": "credentials",
+            "type": "object",
+            "required": "No",
+            "description": "Static credentials. By default the sink reads AWS environment credentials"
+          },
+          {
+            "name": "object_key",
+            "type": "object",
+            "required": "Yes",
+            "description": "CEL key prefix expression for each signal to upload"
+          },
+          {
+            "name": "filename_extension",
+            "type": "string",
+            "required": "No",
+            "default": "pb",
+            "description": "Extension appended to generated object names"
+          },
+          {
+            "name": "filename_append_uuid",
+            "type": "bool",
+            "required": "No",
+            "default": "false",
+            "description": "Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time"
+          },
+          {
+            "name": "timeout",
+            "type": "string",
+            "required": "No",
+            "default": "5s",
+            "description": "Timeout for each object upload as a Go duration. Use 0s for no timeout"
+          },
+          {
+            "name": "compression",
+            "type": "string",
+            "required": "No",
+            "default": "none",
+            "description": "Payload compression, either none or gzip"
+          }
+        ]
+      },
+      {
+        "title": "Fields of `credentials`",
+        "fields": [
+          {
+            "name": "access_key_id",
+            "type": "string",
+            "required": "Yes",
+            "description": "Access key for static credentials"
+          },
+          {
+            "name": "secret_access_key",
+            "type": "string",
+            "required": "Yes",
+            "description": "Secret key for static credentials"
+          },
+          {
+            "name": "session_token",
+            "type": "string",
+            "required": "No",
+            "description": "Session token for temporary static credentials"
+          }
+        ]
+      },
+      {
+        "title": "Fields of `object_key`",
+        "fields": [
+          {
+            "name": "logs",
+            "type": "string",
+            "required": "One of `logs`, `metrics`, `traces`",
+            "description": "CEL expression returning the key prefix of a log record"
+          },
+          {
+            "name": "metrics",
+            "type": "string",
+            "required": "One of `metrics`, `logs`, `traces`",
+            "description": "CEL expression returning the key prefix of a metric data point"
+          },
+          {
+            "name": "traces",
+            "type": "string",
+            "required": "One of `traces`, `logs`, `metrics`",
+            "description": "CEL expression returning the key prefix of a span"
+          }
+        ]
+      }
+    ],
+    "schema": {
+      "$id": "https://github.com/go-tram/tram/internal/adapters/sink/s3/spec",
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "description": "HTTP or HTTPS object storage endpoint, including its scheme."
+        },
+        "bucket": {
+          "type": "string",
+          "description": "Existing destination bucket."
+        },
+        "region": {
+          "type": "string",
+          "description": "S3 region when the endpoint requires one."
+        },
+        "force_path_style": {
+          "type": "boolean",
+          "description": "Use path-style addressing (/bucket/key).",
+          "default": false
+        },
+        "credentials": {
+          "properties": {
+            "access_key_id": {
+              "type": "string",
+              "description": "Access key for static credentials."
+            },
+            "secret_access_key": {
+              "type": "string",
+              "description": "Secret key for static credentials."
+            },
+            "session_token": {
+              "type": "string",
+              "description": "Session token for temporary static credentials."
+            }
+          },
+          "additionalProperties": false,
+          "type": "object",
+          "required": [
+            "access_key_id",
+            "secret_access_key"
+          ],
+          "description": "Static credentials. By default the sink reads AWS environment credentials."
+        },
+        "object_key": {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "logs"
+                  ]
+                },
+                {
+                  "required": [
+                    "metrics"
+                  ]
+                },
+                {
+                  "required": [
+                    "traces"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "logs": {
+              "type": "string",
+              "description": "CEL expression returning the key prefix of a log record."
+            },
+            "metrics": {
+              "type": "string",
+              "description": "CEL expression returning the key prefix of a metric data point."
+            },
+            "traces": {
+              "type": "string",
+              "description": "CEL expression returning the key prefix of a span."
+            }
+          },
+          "additionalProperties": false,
+          "type": "object",
+          "description": "CEL key prefix expression for each signal to upload."
+        },
+        "filename_extension": {
+          "type": "string",
+          "description": "Extension appended to generated object names.",
+          "default": "pb"
+        },
+        "filename_append_uuid": {
+          "type": "boolean",
+          "description": "Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time.",
+          "default": false
+        },
+        "timeout": {
+          "type": "string",
+          "description": "Timeout for each object upload as a Go duration. Use 0s for no timeout.",
+          "default": "5s"
+        },
+        "compression": {
+          "type": "string",
+          "enum": [
+            "none",
+            "gzip"
+          ],
+          "description": "Payload compression, either none or gzip.",
+          "default": "none"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "endpoint",
+        "bucket",
+        "object_key"
+      ],
+      "title": "s3 sink",
+      "description": "Spec configures an S3-compatible object storage sink using the MinIO client."
+    }
+  },
+  {
+    "kind": "sink",
     "type": "broker",
     "fields": [
       {

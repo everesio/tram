@@ -26,6 +26,7 @@ import (
 	buffersink "github.com/go-tram/tram/internal/adapters/sink/buffer"
 	sinkdebug "github.com/go-tram/tram/internal/adapters/sink/debug"
 	sinkotlp "github.com/go-tram/tram/internal/adapters/sink/otlp"
+	sinks3 "github.com/go-tram/tram/internal/adapters/sink/s3"
 	sourcebroker "github.com/go-tram/tram/internal/adapters/source/broker"
 	buffersource "github.com/go-tram/tram/internal/adapters/source/buffer"
 	"github.com/go-tram/tram/internal/adapters/source/generator"
@@ -202,6 +203,8 @@ func parseSink(typ string, raw map[string]any) error {
 		return parseDriver[sinkbroker.Spec, natsdriver.PublisherSpec](raw, natsdriver.Name)
 	case sinkotlp.Type:
 		return parse[sinkotlp.Spec](raw)
+	case sinks3.Type:
+		return parse[sinks3.Spec](raw)
 	case buffersink.Type:
 		return parseDriver[buffersink.Spec, sqlitebuffer.Spec](raw, sqlitebuffer.Name)
 	default:

@@ -1269,6 +1269,7 @@ Sinks are the terminal points of a pipeline that consume or export data.
 | [`buffer`](#buffer-sink) | Stores OTLP data durably in a queue on the instance's disk through a driver (SQLite), for a Buffer Source to deliver; see [Buffers](#buffers) |
 | [`debug`](#debug-sink) | Writes events to the log (stderr) for debugging and development |
 | [`otlp`](#otlp-sink) | Sends OTLP-encoded events via HTTP to an OpenTelemetry endpoint |
+| [`s3`](#s3-sink) | Stores OTLP signal groups as objects in S3-compatible storage |
 | [`noop`](#no-op-sink) | Drops every event, e.g. to measure a stream without a destination |
 
 ### Debug Sink
@@ -1434,6 +1435,74 @@ Every request waits for the destination's answer, which dominates small events; 
 
 Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `79dd4fb`, 2026-11-23; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:otlp-sink -->
+
+### S3 Sink
+
+Writes OTLP signal groups to an existing bucket in S3-compatible object storage. Each configured signal uses a CEL expression to resolve a key prefix per log record, metric data point or span. Entries from one event with the same signal and prefix become one object. Signals without an expression are skipped.
+
+**Type:** `s3`
+
+<!-- reference: sink/s3 -->
+**Configuration:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `endpoint` | string | Yes | - | HTTP or HTTPS object storage endpoint, including its scheme |
+| `bucket` | string | Yes | - | Existing destination bucket |
+| `region` | string | No | - | S3 region when the endpoint requires one |
+| `force_path_style` | bool | No | `false` | Use path-style addressing (/bucket/key) |
+| `credentials` | object | No | - | Static credentials. By default the sink reads AWS environment credentials |
+| `object_key` | object | Yes | - | CEL key prefix expression for each signal to upload |
+| `filename_extension` | string | No | `pb` | Extension appended to generated object names |
+| `filename_append_uuid` | bool | No | `false` | Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time |
+| `timeout` | string | No | `5s` | Timeout for each object upload as a Go duration. Use 0s for no timeout |
+| `compression` | string | No | `none` | Payload compression, either none or gzip |
+
+**Fields of `credentials`:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `access_key_id` | string | Yes | - | Access key for static credentials |
+| `secret_access_key` | string | Yes | - | Secret key for static credentials |
+| `session_token` | string | No | - | Session token for temporary static credentials |
+
+**Fields of `object_key`:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `logs` | string | One of `logs`, `metrics`, `traces` | - | CEL expression returning the key prefix of a log record |
+| `metrics` | string | One of `metrics`, `logs`, `traces` | - | CEL expression returning the key prefix of a metric data point |
+| `traces` | string | One of `traces`, `logs`, `metrics` | - | CEL expression returning the key prefix of a span |
+<!-- /reference -->
+
+**Example**
+
+```json
+{
+  "name": "s3-archive",
+  "type": "s3",
+  "from": "source",
+  "spec": {
+    "endpoint": "https://s3.example.com",
+    "bucket": "telemetry",
+    "region": "eu-central-1",
+    "force_path_style": true,
+    "object_key": {
+      "logs": "'logs/' + resource.attributes.get_attr('service.name') + '/' + timefmt('%Y/%m/%d') + '/'",
+      "metrics": "'metrics/' + timefmt('%Y/%m/%d') + '/'",
+      "traces": "'traces/' + timefmt('%Y/%m/%d') + '/'"
+    },
+    "filename_append_uuid": true,
+    "compression": "gzip"
+  }
+}
+```
+
+`timefmt(layout)` uses the UTC time captured once per event. `timefmt(timestamp, layout)` uses a CEL timestamp or an OTLP Unix-nanosecond field such as `record.time_unix_nano`. Both accept strftime directives such as `%Y/%m/%d`. With the configuration above, log keys look like `logs/checkout/2026/11/22/<uuid>.pb.gz`.
+
+The sink stores OTLP protobuf with content type `application/x-protobuf`. Gzip adds the `.gz` suffix and sets content encoding to `gzip`. The sink uploads each group sequentially and applies its timeout to each upload. Use distinct prefixes for different signals. Without UUIDs, a later upload to the same key overwrites the object. With UUIDs, retrying an event after a partial upload can create duplicates.
+
+If `credentials` is omitted, the sink reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_SESSION_TOKEN` from the environment. The Kubernetes example deploys SeaweedFS with a preconfigured bucket. [SeaweedFS example](examples/s3/README.md)
 
 ### Broker Sink
 

@@ -1,0 +1,302 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+
+//nolint:testpackage // The fixture replaces the sink's private uploader.
+package s3
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-playground/validator/v10"
+	"github.com/minio/minio-go/v7"
+	"github.com/stretchr/testify/require"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/go-tram/tram/internal/core/domain"
+)
+
+type uploadedObject struct {
+	key         string
+	contentType string
+	encoding    string
+	body        []byte
+	hasDeadline bool
+	deadline    time.Time
+}
+
+type objectStore struct {
+	mu   sync.Mutex
+	puts []uploadedObject
+}
+
+func (s *objectStore) PutObject(
+	ctx context.Context,
+	_ string,
+	key string,
+	reader io.Reader,
+	_ int64,
+	options minio.PutObjectOptions,
+) (minio.UploadInfo, error) {
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		return minio.UploadInfo{}, err
+	}
+	s.mu.Lock()
+	deadline, hasDeadline := ctx.Deadline()
+	s.puts = append(s.puts, uploadedObject{
+		key:         key,
+		contentType: options.ContentType,
+		encoding:    options.ContentEncoding,
+		body:        body,
+		hasDeadline: hasDeadline,
+		deadline:    deadline,
+	})
+	s.mu.Unlock()
+	return minio.UploadInfo{Key: key}, nil
+}
+
+func (s *objectStore) objects() []uploadedObject {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]uploadedObject(nil), s.puts...)
+}
+
+func newSink(
+	t *testing.T,
+	store *objectStore,
+	expression, compression string,
+	appendUUID bool,
+	timeout string,
+) *Sink {
+	t.Helper()
+	spec := validSpec(map[string]any{"logs": expression})
+	spec["compression"] = compression
+	spec["filename_append_uuid"] = appendUUID
+	spec["timeout"] = timeout
+	return newTestSink(t, store, spec)
+}
+
+func validSpec(keys map[string]any) map[string]any {
+	return map[string]any{
+		"endpoint":         "http://minio:9000",
+		"bucket":           "telemetry",
+		"region":           "eu-central-1",
+		"force_path_style": true,
+		"credentials": map[string]any{
+			"access_key_id":     "minio",
+			"secret_access_key": "minio-secret",
+		},
+		"object_key": keys,
+	}
+}
+
+func newTestSink(t *testing.T, store *objectStore, spec map[string]any) *Sink {
+	t.Helper()
+	sink, err := New(domain.SinkSpec{
+		Name: "archive",
+		From: "source",
+		Type: Type,
+		Spec: spec,
+	}, validator.New(validator.WithRequiredStructEnabled()), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	sink.client = store
+	t.Cleanup(func() { require.NoError(t, sink.Stop()) })
+	return sink
+}
+
+func TestNewRejectsInvalidSpec(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		field string
+		value any
+	}{
+		{"endpoint", "http://localhost:9000/path"},
+		{"bucket", "../bucket"},
+		{"credentials", map[string]any{"access_key_id": "id"}},
+		{"object_key", map[string]any{}},
+		{"object_key", map[string]any{"logs": "unknown_variable"}},
+		{"filename_extension", "folder/pb"},
+		{"timeout", "-1s"},
+		{"compression", "unsupported"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.field, func(t *testing.T) {
+			t.Parallel()
+			spec := validSpec(map[string]any{"logs": `"logs"`})
+			spec[tt.field] = tt.value
+			sink, err := New(domain.SinkSpec{Name: "archive", From: "in", Type: Type, Spec: spec},
+				validator.New(validator.WithRequiredStructEnabled()), slog.New(slog.DiscardHandler))
+			require.Error(t, err)
+			require.Nil(t, sink)
+		})
+	}
+}
+
+func TestNotifyGzipCompressesObjectsAcrossSinks(t *testing.T) {
+	t.Parallel()
+	store := &objectStore{}
+
+	bodies := []string{"one", "a different payload"}
+	for _, body := range bodies {
+		sink := newSink(t, store, `"logs/" + resource.attributes.get_attr("service.name")`, "gzip", false, "")
+		require.NoError(t, sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", body)}))
+	}
+
+	objects := store.objects()
+	require.Len(t, objects, len(bodies))
+	for i, object := range objects {
+		require.Equal(t, "gzip", object.encoding)
+		require.Equal(t, "logs/api.pb.gz", object.key)
+		reader, err := gzip.NewReader(bytes.NewReader(object.body))
+		require.NoError(t, err)
+		data, readErr := io.ReadAll(reader)
+		require.NoError(t, reader.Close())
+		require.NoError(t, readErr)
+		var logs logspb.LogsData
+		require.NoError(t, proto.Unmarshal(data, &logs))
+		record := logs.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()[0]
+		require.Equal(t, bodies[i], record.GetBody().GetStringValue())
+	}
+}
+
+func TestUploadTimeoutConfiguration(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name             string
+		timeout          string
+		wantDeadline     bool
+		maximumRemaining time.Duration
+	}{
+		{name: "default", wantDeadline: true, maximumRemaining: 5 * time.Second},
+		{name: "disabled", timeout: "0s"},
+		{name: "configured", timeout: "1s", wantDeadline: true, maximumRemaining: time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			store := &objectStore{}
+			sink := newSink(t, store, `"logs/"`, "none", false, tt.timeout)
+			require.NoError(t, sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")}))
+
+			objects := store.objects()
+			require.Len(t, objects, 1)
+			require.Equal(t, tt.wantDeadline, objects[0].hasDeadline)
+			if tt.wantDeadline {
+				remaining := time.Until(objects[0].deadline)
+				require.Positive(t, remaining)
+				require.LessOrEqual(t, remaining, tt.maximumRemaining)
+			}
+		})
+	}
+}
+
+func TestNotifyGroupsLogsByObjectKeyExpression(t *testing.T) {
+	t.Parallel()
+	store := &objectStore{}
+	sink := newSink(
+		t,
+		store,
+		`"logs/" + resource.attributes.get_attr("service.name") + "/" + timefmt("%Y")`,
+		"none",
+		true,
+		"",
+	)
+
+	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one", "api", "two", "worker", "three")})
+	require.NoError(t, err)
+
+	objects := store.objects()
+	require.Len(t, objects, 2)
+	byService := make(map[string][]string)
+	for _, object := range objects {
+		require.Empty(t, object.encoding)
+		require.Equal(t, "application/x-protobuf", object.contentType)
+		require.True(t, strings.HasSuffix(object.key, ".pb"))
+		require.Len(t, strings.Split(object.key, "/"), 3)
+		var data logspb.LogsData
+		require.NoError(t, proto.Unmarshal(object.body, &data))
+		for _, resourceLogs := range data.GetResourceLogs() {
+			service := getStringAttr(resourceLogs.GetResource().GetAttributes(), "service.name")
+			require.True(t, strings.HasPrefix(object.key, "logs/"+service+"/"))
+			for _, scopeLogs := range resourceLogs.GetScopeLogs() {
+				for _, record := range scopeLogs.GetLogRecords() {
+					byService[service] = append(byService[service], record.GetBody().GetStringValue())
+				}
+			}
+		}
+	}
+	require.Equal(t, []string{"one", "two"}, byService["api"])
+	require.Equal(t, []string{"three"}, byService["worker"])
+}
+
+func TestNotifyRejectsInvalidObjectKey(t *testing.T) {
+	t.Parallel()
+	store := &objectStore{}
+	sink := newSink(t, store, `record.severity_number > 0`, "none", false, "")
+
+	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")})
+	require.ErrorIs(t, err, domain.ErrEventRejected)
+	require.Empty(t, store.objects())
+}
+
+func TestNotifyRejectsCollidingSignalKeys(t *testing.T) {
+	t.Parallel()
+	store := &objectStore{}
+	sink := newTestSink(t, store, validSpec(map[string]any{"logs": `"same"`, "traces": `"same"`}))
+
+	err := sink.Notify(t.Context(), &domain.Event{
+		Logs: testLogs("api", "one"),
+		Traces: &tracepb.TracesData{ResourceSpans: []*tracepb.ResourceSpans{
+			{ScopeSpans: []*tracepb.ScopeSpans{{Spans: []*tracepb.Span{{Name: "span"}}}}},
+		}},
+	})
+	require.ErrorIs(t, err, domain.ErrEventRejected)
+	require.ErrorContains(t, err, "resolve to the same S3 key")
+	require.Empty(t, store.objects())
+}
+
+func testLogs(serviceAndBody ...string) *logspb.LogsData {
+	var resourceLogs []*logspb.ResourceLogs
+	for i := 0; i+1 < len(serviceAndBody); i += 2 {
+		service, body := serviceAndBody[i], serviceAndBody[i+1]
+		resourceLogs = append(resourceLogs, &logspb.ResourceLogs{
+			Resource: &resourcepb.Resource{Attributes: []*commonpb.KeyValue{stringAttribute("service.name", service)}},
+			ScopeLogs: []*logspb.ScopeLogs{{LogRecords: []*logspb.LogRecord{{
+				Body: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: body}},
+			}}}},
+		})
+	}
+	return &logspb.LogsData{ResourceLogs: resourceLogs}
+}
+
+func stringAttribute(key, value string) *commonpb.KeyValue {
+	return &commonpb.KeyValue{
+		Key:   key,
+		Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}},
+	}
+}
+
+func getStringAttr(attributes []*commonpb.KeyValue, key string) string {
+	for _, attribute := range attributes {
+		if attribute.GetKey() == key {
+			return attribute.GetValue().GetStringValue()
+		}
+	}
+	return ""
+}
