@@ -120,8 +120,7 @@ tasks:
       - go generate ./...
       # The web UI's TypeScript types of the CRDs controller-gen wrote.
       - task: ui:install
-      - cmd: pnpm gen
-        dir: web
+      - pnpm --dir web run gen
 
   tidy:
     desc: Tidy go.mod and go.sum
@@ -223,7 +222,7 @@ tasks:
     cmds:
       - corepack pnpm install --frozen-lockfile
       # The types of the CRDs are generated and committed; fail if stale.
-      - corepack pnpm gen
+      - corepack pnpm run gen
       - git diff --exit-code -- src/gen
       - corepack pnpm build
 
