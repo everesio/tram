@@ -42,7 +42,8 @@ type uploadedObject struct {
 type objectStore struct {
 	mu   sync.Mutex
 	puts []uploadedObject
-	err  error
+	// fail, when set, returns the error of an upload to the key.
+	fail func(key string) error
 }
 
 func (s *objectStore) PutObject(
@@ -53,8 +54,10 @@ func (s *objectStore) PutObject(
 	_ int64,
 	options minio.PutObjectOptions,
 ) (minio.UploadInfo, error) {
-	if s.err != nil {
-		return minio.UploadInfo{}, s.err
+	if s.fail != nil {
+		if err := s.fail(key); err != nil {
+			return minio.UploadInfo{}, err
+		}
 	}
 	body, err := io.ReadAll(reader)
 	if err != nil {
@@ -313,7 +316,7 @@ func TestNotifyClassifiesUploadErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.code, func(t *testing.T) {
 			t.Parallel()
-			store := &objectStore{err: minio.ErrorResponse{Code: tt.code}}
+			store := &objectStore{fail: func(string) error { return minio.ErrorResponse{Code: tt.code} }}
 			sink := newTestSink(t, store, validSpec(map[string]any{"logs": `"logs/"`}))
 
 			err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")})
@@ -321,6 +324,49 @@ func TestNotifyClassifiesUploadErrors(t *testing.T) {
 			require.Equal(t, tt.rejected, errors.Is(err, domain.ErrEventRejected))
 		})
 	}
+}
+
+func TestNotifyUploadsObjectsConcurrently(t *testing.T) {
+	t.Parallel()
+	const services = 3
+	var started sync.WaitGroup
+	started.Add(services)
+	store := &objectStore{fail: func(string) error {
+		// Every upload waits until all have started, which only succeeds if they run concurrently.
+		started.Done()
+		waited := make(chan struct{})
+		go func() { started.Wait(); close(waited) }()
+		select {
+		case <-waited:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("uploads did not run concurrently")
+		}
+	}}
+	sink := newTestSink(t, store, validSpec(map[string]any{
+		"logs": `"logs/" + resource.attributes.get_attr("service.name") + "/"`,
+	}))
+
+	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("a", "one", "b", "two", "c", "three")})
+	require.NoError(t, err)
+	require.Len(t, store.objects(), services)
+}
+
+func TestNotifyRetriesEventWhenAnyUploadFailsTemporarily(t *testing.T) {
+	t.Parallel()
+	store := &objectStore{fail: func(key string) error {
+		if strings.HasPrefix(key, "logs/bad/") {
+			return minio.ErrorResponse{Code: "InvalidArgument"}
+		}
+		return minio.ErrorResponse{Code: "SlowDown"}
+	}}
+	sink := newTestSink(t, store, validSpec(map[string]any{
+		"logs": `"logs/" + resource.attributes.get_attr("service.name") + "/"`,
+	}))
+
+	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("bad", "one", "good", "two")})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, domain.ErrEventRejected)
 }
 
 func TestNotifyRejectsCollidingSignalKeys(t *testing.T) {

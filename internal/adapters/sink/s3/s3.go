@@ -14,12 +14,14 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/s3utils"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/go-tram/tram/internal/adapters/sink/base"
@@ -34,6 +36,10 @@ const (
 	defaultTimeout   = 5 * time.Second
 	protobufType     = "application/x-protobuf"
 	gzipEncoding     = "gzip"
+
+	// Bounds the uploads of one event that run at the same time, e.g. one per
+	// prefix group of an object_key expression.
+	maxConcurrentUploads = 16
 )
 
 type objectUploader interface {
@@ -128,16 +134,48 @@ func (s *Sink) Notify(ctx context.Context, event *domain.Event) error {
 	if err = prepareObjects(objects); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrEventRejected, err)
 	}
+	return s.uploadAll(ctx, objects)
+}
+
+// uploadAll uploads the objects concurrently. A temporary failure wins over a rejection, so the
+// event is retried; the store rejects the same object again once the temporary failures are gone.
+func (s *Sink) uploadAll(ctx context.Context, objects []object) error {
+	var mu sync.Mutex
+	var transient, rejected []error
+	var group errgroup.Group
+	group.SetLimit(maxConcurrentUploads)
 	for _, object := range objects {
-		if uploadErr := s.upload(ctx, object); uploadErr != nil {
-			if objectRejected(uploadErr) {
-				s.logger.WarnContext(ctx, "S3 rejected object, rejecting event", slog.Any("error", uploadErr))
-				return fmt.Errorf("%w: upload %s object: %w", domain.ErrEventRejected, object.signal, uploadErr)
+		group.Go(func() error {
+			err := s.upload(ctx, object)
+			if err == nil {
+				return nil
 			}
-			return fmt.Errorf("upload %s object: %w", object.signal, uploadErr)
-		}
+			mu.Lock()
+			defer mu.Unlock()
+			if objectRejected(err) {
+				rejected = append(
+					rejected,
+					fmt.Errorf("%w: upload %s object: %w", domain.ErrEventRejected, object.signal, err),
+				)
+			} else {
+				transient = append(transient, fmt.Errorf("upload %s object: %w", object.signal, err))
+			}
+			return nil
+		})
 	}
-	return nil
+	_ = group.Wait()
+
+	if len(transient) > 0 {
+		if len(rejected) > 0 {
+			s.logger.WarnContext(ctx, "S3 rejected objects; retrying the event because other uploads failed",
+				slog.Any("rejected", errors.Join(rejected...)))
+		}
+		return errors.Join(transient...)
+	}
+	if len(rejected) > 0 {
+		s.logger.WarnContext(ctx, "S3 rejected objects, rejecting event", slog.Any("error", errors.Join(rejected...)))
+	}
+	return errors.Join(rejected...)
 }
 
 func prepareObjects(objects []object) error {
