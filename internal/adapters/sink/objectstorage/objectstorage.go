@@ -3,15 +3,14 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-// Package s3 writes OTLP signal groups to S3-compatible object storage.
-package s3
+// Package objectstorage writes OTLP signal groups as objects to the storage
+// chosen by its `driver`, e.g. an S3 bucket.
+package objectstorage
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -19,18 +18,19 @@ import (
 	"uuid"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/s3utils"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/go-tram/tram/internal/adapters/driver"
+	contract "github.com/go-tram/tram/internal/adapters/objectstorage"
+	"github.com/go-tram/tram/internal/adapters/objectstorage/drivers"
 	"github.com/go-tram/tram/internal/adapters/sink/base"
 	"github.com/go-tram/tram/internal/adapters/sink/celentry"
 	"github.com/go-tram/tram/internal/core/domain"
 )
 
 const (
-	Type = "s3"
+	Type = "object_storage"
 
 	defaultExtension = "pb"
 	defaultTimeout   = 5 * time.Second
@@ -42,10 +42,6 @@ const (
 	maxConcurrentUploads = 16
 )
 
-type objectUploader interface {
-	PutObject(context.Context, string, string, io.Reader, int64, minio.PutObjectOptions) (minio.UploadInfo, error)
-}
-
 type object struct {
 	key     string
 	signal  domain.Signal
@@ -56,23 +52,34 @@ type object struct {
 type Sink struct {
 	*base.Sink[Spec]
 
-	client       objectUploader
-	closeClient  func()
+	store        contract.Store
 	destinations celentry.Programs
 	logger       *slog.Logger
 	timeout      time.Duration
 }
 
 func New(spec domain.SinkSpec, validator *validator.Validate, logger *slog.Logger) (*Sink, error) {
-	baseSink, err := base.New[Spec](spec.Name, spec.From, spec.Spec, validator)
+	return newSink(spec, validator, logger, drivers.NewFactory(validator))
+}
+
+// newSink is [New] with the drivers to resolve the spec's `driver` from, so
+// tests can inject an in-memory store; see export_test.go.
+func newSink(
+	spec domain.SinkSpec,
+	validator *validator.Validate,
+	logger *slog.Logger,
+	driverFactory driver.Factory[contract.Driver],
+) (*Sink, error) {
+	generic, opts, drv, err := driver.Split(spec.Spec, driverFactory)
 	if err != nil {
-		return nil, fmt.Errorf("invalid S3 sink spec: %w", err)
+		return nil, fmt.Errorf("invalid object storage sink spec: %w", err)
+	}
+	baseSink, err := base.New[Spec](spec.Name, spec.From, generic, validator)
+	if err != nil {
+		return nil, fmt.Errorf("invalid object storage sink spec: %w", err)
 	}
 
 	config := baseSink.Spec()
-	if err = s3utils.CheckValidBucketName(config.Bucket); err != nil {
-		return nil, fmt.Errorf("invalid S3 bucket: %w", err)
-	}
 	extension := strings.TrimPrefix(config.FilenameExtension, ".")
 	switch {
 	case config.FilenameExtension == "":
@@ -94,12 +101,12 @@ func New(spec domain.SinkSpec, validator *validator.Validate, logger *slog.Logge
 		return nil, fmt.Errorf("invalid object_key expression: %w", err)
 	}
 
-	client, closeClient, err := newClient(config)
+	store, err := drv.NewStore(opts)
 	if err != nil {
 		return nil, err
 	}
 	return &Sink{
-		Sink: baseSink, client: client, closeClient: closeClient, destinations: destinations,
+		Sink: baseSink, store: store, destinations: destinations,
 		logger: logger.With(slog.String("sink", spec.Name)), timeout: timeout,
 	}, nil
 }
@@ -127,11 +134,11 @@ func (s *Sink) Notify(ctx context.Context, event *domain.Event) error {
 	}
 	objects, err := s.partition(event, celentry.WithCapturedAt(time.Now()))
 	if err != nil {
-		s.logger.WarnContext(ctx, "Could not resolve S3 object key, rejecting event", slog.Any("error", err))
-		return fmt.Errorf("%w: could not resolve S3 object key: %w", domain.ErrEventRejected, err)
+		s.logger.WarnContext(ctx, "Could not resolve object key, rejecting event", slog.Any("error", err))
+		return fmt.Errorf("%w: could not resolve object key: %w", domain.ErrEventRejected, err)
 	}
 	// Check and encode every group before uploading any of them.
-	if err = prepareObjects(objects); err != nil {
+	if err = s.prepareObjects(objects); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrEventRejected, err)
 	}
 	return s.uploadAll(ctx, objects)
@@ -152,7 +159,7 @@ func (s *Sink) uploadAll(ctx context.Context, objects []object) error {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if objectRejected(err) {
+			if errors.Is(err, contract.ErrRejected) {
 				rejected = append(
 					rejected,
 					fmt.Errorf("%w: upload %s object: %w", domain.ErrEventRejected, object.signal, err),
@@ -167,26 +174,30 @@ func (s *Sink) uploadAll(ctx context.Context, objects []object) error {
 
 	if len(transient) > 0 {
 		if len(rejected) > 0 {
-			s.logger.WarnContext(ctx, "S3 rejected objects; retrying the event because other uploads failed",
+			s.logger.WarnContext(ctx, "Store rejected objects; retrying the event because other uploads failed",
 				slog.Any("rejected", errors.Join(rejected...)))
 		}
 		return errors.Join(transient...)
 	}
 	if len(rejected) > 0 {
-		s.logger.WarnContext(ctx, "S3 rejected objects, rejecting event", slog.Any("error", errors.Join(rejected...)))
+		s.logger.WarnContext(
+			ctx,
+			"Store rejected objects, rejecting event",
+			slog.Any("error", errors.Join(rejected...)),
+		)
 	}
 	return errors.Join(rejected...)
 }
 
-func prepareObjects(objects []object) error {
+func (s *Sink) prepareObjects(objects []object) error {
 	keys := make(map[string]domain.Signal, len(objects))
 	for i := range objects {
 		part := &objects[i]
-		if err := checkObjectKey(part.key); err != nil {
+		if err := s.store.CheckKey(part.key); err != nil {
 			return fmt.Errorf("invalid %s object key: %w", part.signal, err)
 		}
 		if previous, found := keys[part.key]; found {
-			return fmt.Errorf("%s and %s resolve to the same S3 key %q", previous, part.signal, part.key)
+			return fmt.Errorf("%s and %s resolve to the same object key %q", previous, part.signal, part.key)
 		}
 		keys[part.key] = part.signal
 		data, err := proto.Marshal(part.payload)
@@ -196,38 +207,6 @@ func prepareObjects(objects []object) error {
 		part.data = data
 	}
 	return nil
-}
-
-// checkObjectKey also rejects keys that AWS accepts but other S3-compatible stores such as
-// MinIO refuse: a leading slash, empty segments and "." or ".." segments.
-func checkObjectKey(key string) error {
-	if err := s3utils.CheckValidObjectName(key); err != nil {
-		return err
-	}
-	for segment := range strings.SplitSeq(key, "/") {
-		switch segment {
-		case "":
-			return fmt.Errorf("key %q has a leading slash or an empty path segment", key)
-		case ".", "..":
-			return fmt.Errorf("key %q has a %q path segment", key, segment)
-		}
-	}
-	return nil
-}
-
-// objectRejected reports whether the store refused the object itself. Retrying the same key or
-// payload fails again, so the sink rejects the event instead.
-func objectRejected(err error) bool {
-	response, ok := errors.AsType[minio.ErrorResponse](err)
-	if !ok {
-		return false
-	}
-	switch response.Code {
-	case "InvalidArgument", "InvalidObjectName", "KeyTooLongError", "EntityTooLarge", "XMinioInvalidObjectName":
-		return true
-	default:
-		return false
-	}
 }
 
 func (s *Sink) partition(event *domain.Event, capturedAt celentry.Option) ([]object, error) {
@@ -279,7 +258,7 @@ func (s *Sink) upload(ctx context.Context, object object) error {
 	if s.Spec().Compression == gzipEncoding {
 		data, err := gzipBytes(object.data)
 		if err != nil {
-			return fmt.Errorf("compress S3 object: %w", err)
+			return fmt.Errorf("compress object: %w", err)
 		}
 		object.data = data
 		contentEncoding = gzipEncoding
@@ -290,16 +269,14 @@ func (s *Sink) upload(ctx context.Context, object object) error {
 		ctx, cancel = context.WithTimeout(ctx, s.timeout)
 		defer cancel()
 	}
-	bucket := s.Spec().Bucket
-	options := minio.PutObjectOptions{ContentType: protobufType, ContentEncoding: contentEncoding}
-	if _, err := s.client.PutObject(
-		ctx, bucket, object.key, bytes.NewReader(object.data), int64(len(object.data)), options,
-	); err != nil {
-		return fmt.Errorf("put s3://%s/%s: %w", bucket, object.key, err)
+	if err := s.store.Put(ctx, contract.Object{
+		Key: object.key, Body: object.data, ContentType: protobufType, ContentEncoding: contentEncoding,
+	}); err != nil {
+		return err
 	}
-	s.logger.DebugContext(ctx, "Uploaded OTLP object to S3",
-		slog.String("bucket", bucket), slog.String("key", object.key),
-		slog.String("signal", string(object.signal)), slog.Int("bytes", len(object.data)))
+	s.logger.DebugContext(ctx, "Uploaded OTLP object",
+		slog.String("key", object.key), slog.String("signal", string(object.signal)),
+		slog.Int("bytes", len(object.data)))
 	return nil
 }
 
@@ -319,6 +296,5 @@ func (s *Sink) objectName(prefix string) string {
 }
 
 func (s *Sink) Stop() error {
-	s.closeClient()
-	return nil
+	return s.store.Close()
 }

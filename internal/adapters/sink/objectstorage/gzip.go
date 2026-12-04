@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-package s3
+package objectstorage
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-//nolint:gochecknoglobals // Share default-compression writers across S3 sink instances.
+//nolint:gochecknoglobals // Share default-compression writers across object storage sink instances.
 var gzipWriters sync.Pool
 
 func gzipBytes(data []byte) ([]byte, error) {

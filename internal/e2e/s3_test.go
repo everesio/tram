@@ -38,10 +38,13 @@ const (
 )
 
 func s3Sink(endpoint string, keys map[string]any) domain.SinkSpec {
-	return domain.SinkSpec{Name: "archive", Type: "s3", From: "in", Spec: map[string]any{
-		"endpoint": endpoint, "bucket": s3TestBucket, "region": s3TestRegion, "force_path_style": true,
-		"credentials": map[string]any{"access_key_id": s3TestUser, "secret_access_key": s3TestSecret},
-		"object_key":  keys,
+	return domain.SinkSpec{Name: "archive", Type: "object_storage", From: "in", Spec: map[string]any{
+		"driver": "s3",
+		"s3": map[string]any{
+			"endpoint": endpoint, "bucket": s3TestBucket, "region": s3TestRegion, "force_path_style": true,
+			"credentials": map[string]any{"access_key_id": s3TestUser, "secret_access_key": s3TestSecret},
+		},
+		"object_key": keys,
 	}}
 }
 
@@ -63,7 +66,9 @@ func TestS3SinkReportsDeliveryErrors(t *testing.T) {
 
 	// A later record's invalid key rejects the event before the first upload.
 	keys := map[string]any{"logs": "record.body.string_value == 'bad' ? string(1 / 0) : 'logs'"}
-	p := newPipeline(t, nil, []domain.SinkSpec{s3Sink(store.URL, keys)})
+	sink := s3Sink(store.URL, keys)
+	sink.Spec["filename_append_uuid"] = false
+	p := newPipeline(t, nil, []domain.SinkSpec{sink})
 	assert.Equal(t, http.StatusUnprocessableEntity,
 		p.post(t, request("checkout", rec{"good", "A"}, rec{"bad", "A"}), 5*time.Second))
 	assert.Zero(t, uploads.Load())

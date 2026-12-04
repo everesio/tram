@@ -12,16 +12,19 @@
     "sinks": [
       {
         "name": "s3_archive",
-        "type": "s3",
+        "type": "object_storage",
         "from": "otlp_source",
         "spec": {
-          "endpoint": "http://localhost:8333",
-          "bucket": "otlp",
-          "region": "eu-central-1",
-          "force_path_style": true,
-          "credentials": {
-            "access_key_id": "admin",
-            "secret_access_key": "admin123"
+          "driver": "s3",
+          "s3": {
+            "endpoint": "http://localhost:8333",
+            "bucket": "otlp",
+            "region": "eu-central-1",
+            "force_path_style": true,
+            "credentials": {
+              "access_key_id": "admin",
+              "secret_access_key": "admin123"
+            }
           },
           "object_key": {
             "logs": "\"logs/\" + resource.attributes.get_attr(\"service.name\") + \"/\" + timefmt(\"%Y/%m/%d\") + \"/\"",

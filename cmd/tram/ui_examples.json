@@ -37,20 +37,29 @@
     },
     "debug": {},
     "noop": {},
-    "otlp": {
+    "object_storage": {
+      "drivers": {
+        "s3": {
+          "bucket": "telemetry",
+          "endpoint": "https://s3.example.com"
+        }
+      },
       "spec": {
-        "url": "http://otel-collector:4318"
-      }
-    },
-    "s3": {
-      "spec": {
-        "bucket": "telemetry",
         "compression": "gzip",
-        "endpoint": "https://s3.example.com",
+        "driver": "s3",
         "filename_append_uuid": true,
         "object_key": {
           "logs": "'logs/' + timefmt('%Y/%m/%d') + '/'"
+        },
+        "s3": {
+          "bucket": "telemetry",
+          "endpoint": "https://s3.example.com"
         }
+      }
+    },
+    "otlp": {
+      "spec": {
+        "url": "http://otel-collector:4318"
       }
     }
   },

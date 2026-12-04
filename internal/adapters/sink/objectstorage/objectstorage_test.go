@@ -3,14 +3,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-//nolint:testpackage // The fixture replaces the sink's private uploader.
-package s3
+//nolint:testpackage // The fixture injects an in-memory driver through newSink.
+package objectstorage
 
 import (
 	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -19,7 +20,6 @@ import (
 	"time"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/minio/minio-go/v7"
 	"github.com/stretchr/testify/require"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
@@ -27,8 +27,12 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/go-tram/tram/internal/adapters/driver"
+	contract "github.com/go-tram/tram/internal/adapters/objectstorage"
 	"github.com/go-tram/tram/internal/core/domain"
 )
+
+const memoryDriver = "memory"
 
 type uploadedObject struct {
 	key         string
@@ -39,6 +43,7 @@ type uploadedObject struct {
 	deadline    time.Time
 }
 
+// objectStore is an in-memory store and the driver that returns it.
 type objectStore struct {
 	mu   sync.Mutex
 	puts []uploadedObject
@@ -46,36 +51,37 @@ type objectStore struct {
 	fail func(key string) error
 }
 
-func (s *objectStore) PutObject(
-	ctx context.Context,
-	_ string,
-	key string,
-	reader io.Reader,
-	_ int64,
-	options minio.PutObjectOptions,
-) (minio.UploadInfo, error) {
-	if s.fail != nil {
-		if err := s.fail(key); err != nil {
-			return minio.UploadInfo{}, err
-		}
+func (s *objectStore) NewStore(map[string]any) (contract.Store, error) { return s, nil }
+
+// CheckKey refuses keys with "invalid" in them.
+func (s *objectStore) CheckKey(key string) error {
+	if strings.Contains(key, "invalid") {
+		return errors.New("invalid key")
 	}
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		return minio.UploadInfo{}, err
+	return nil
+}
+
+func (s *objectStore) Put(ctx context.Context, object contract.Object) error {
+	if s.fail != nil {
+		if err := s.fail(object.Key); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	deadline, hasDeadline := ctx.Deadline()
 	s.puts = append(s.puts, uploadedObject{
-		key:         key,
-		contentType: options.ContentType,
-		encoding:    options.ContentEncoding,
-		body:        body,
+		key:         object.Key,
+		contentType: object.ContentType,
+		encoding:    object.ContentEncoding,
+		body:        object.Body,
 		hasDeadline: hasDeadline,
 		deadline:    deadline,
 	})
 	s.mu.Unlock()
-	return minio.UploadInfo{Key: key}, nil
+	return nil
 }
+
+func (s *objectStore) Close() error { return nil }
 
 func (s *objectStore) objects() []uploadedObject {
 	s.mu.Lock()
@@ -83,7 +89,7 @@ func (s *objectStore) objects() []uploadedObject {
 	return append([]uploadedObject(nil), s.puts...)
 }
 
-func newSink(
+func newLogSink(
 	t *testing.T,
 	store *objectStore,
 	expression, compression string,
@@ -100,30 +106,26 @@ func newSink(
 
 func validSpec(keys map[string]any) map[string]any {
 	return map[string]any{
-		"endpoint":         "http://minio:9000",
-		"bucket":           "telemetry",
-		"region":           "eu-central-1",
-		"force_path_style": true,
-		"credentials": map[string]any{
-			"access_key_id":     "minio",
-			"secret_access_key": "minio-secret",
-		},
+		"driver":     memoryDriver,
+		memoryDriver: map[string]any{},
 		"object_key": keys,
 	}
 }
 
 func newTestSink(t *testing.T, store *objectStore, spec map[string]any) *Sink {
 	t.Helper()
-	sink, err := New(domain.SinkSpec{
-		Name: "archive",
-		From: "source",
-		Type: Type,
-		Spec: spec,
-	}, validator.New(validator.WithRequiredStructEnabled()), slog.New(slog.DiscardHandler))
+	sink, err := build(store, spec)
 	require.NoError(t, err)
-	sink.client = store
 	t.Cleanup(func() { require.NoError(t, sink.Stop()) })
 	return sink
+}
+
+func build(store *objectStore, spec map[string]any) (*Sink, error) {
+	return newSink(
+		domain.SinkSpec{Name: "archive", From: "source", Type: Type, Spec: spec},
+		validator.New(validator.WithRequiredStructEnabled()), slog.New(slog.DiscardHandler),
+		driver.Set[contract.Driver]{memoryDriver: store},
+	)
 }
 
 func TestNewRejectsInvalidSpec(t *testing.T) {
@@ -133,9 +135,9 @@ func TestNewRejectsInvalidSpec(t *testing.T) {
 		field string
 		value any
 	}{
-		{"endpoint", "http://localhost:9000/path"},
-		{"bucket", "../bucket"},
-		{"credentials", map[string]any{"access_key_id": "id"}},
+		{"driver", "unknown"},
+		{memoryDriver, "not an object"},
+		{"s3", map[string]any{}},
 		{"object_key", map[string]any{}},
 		{"object_key", map[string]any{"logs": "unknown_variable"}},
 		{"filename_extension", "folder/pb"},
@@ -147,8 +149,7 @@ func TestNewRejectsInvalidSpec(t *testing.T) {
 			t.Parallel()
 			spec := validSpec(map[string]any{"logs": `"logs"`})
 			spec[tt.field] = tt.value
-			sink, err := New(domain.SinkSpec{Name: "archive", From: "in", Type: Type, Spec: spec},
-				validator.New(validator.WithRequiredStructEnabled()), slog.New(slog.DiscardHandler))
+			sink, err := build(&objectStore{}, spec)
 			require.Error(t, err)
 			require.Nil(t, sink)
 		})
@@ -161,7 +162,7 @@ func TestNotifyGzipCompressesObjectsAcrossSinks(t *testing.T) {
 
 	bodies := []string{"one", "a different payload"}
 	for _, body := range bodies {
-		sink := newSink(t, store, `"logs/" + resource.attributes.get_attr("service.name")`, "gzip", false, "")
+		sink := newLogSink(t, store, `"logs/" + resource.attributes.get_attr("service.name")`, "gzip", false, "")
 		require.NoError(t, sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", body)}))
 	}
 
@@ -199,7 +200,7 @@ func TestUploadTimeoutConfiguration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			store := &objectStore{}
-			sink := newSink(t, store, `"logs/"`, "none", false, tt.timeout)
+			sink := newLogSink(t, store, `"logs/"`, "none", false, tt.timeout)
 			require.NoError(t, sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")}))
 
 			objects := store.objects()
@@ -217,7 +218,7 @@ func TestUploadTimeoutConfiguration(t *testing.T) {
 func TestNotifyGroupsLogsByObjectKeyExpression(t *testing.T) {
 	t.Parallel()
 	store := &objectStore{}
-	sink := newSink(
+	sink := newLogSink(
 		t,
 		store,
 		`"logs/" + resource.attributes.get_attr("service.name") + "/" + timefmt("%Y")`,
@@ -272,55 +273,45 @@ func TestObjectNameAppendsUUIDByDefault(t *testing.T) {
 func TestNotifyRejectsInvalidObjectKey(t *testing.T) {
 	t.Parallel()
 	store := &objectStore{}
-	sink := newSink(t, store, `record.severity_number > 0`, "none", false, "")
+	sink := newLogSink(t, store, `record.severity_number > 0`, "none", false, "")
 
 	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")})
 	require.ErrorIs(t, err, domain.ErrEventRejected)
 	require.Empty(t, store.objects())
 }
 
-func TestNotifyRejectsKeysWithInvalidSegments(t *testing.T) {
+func TestNotifyRejectsKeysTheStoreRefuses(t *testing.T) {
 	t.Parallel()
+	store := &objectStore{}
+	sink := newTestSink(t, store, validSpec(map[string]any{
+		"logs": `"logs/" + resource.attributes.get_attr("service.name") + "/"`,
+	}))
 
-	for _, expression := range []string{
-		`"/logs/"`,
-		`"logs/" + resource.attributes.get_attr("missing") + "/"`,
-		`"logs/./"`,
-		`"logs/" + resource.attributes.get_attr("service.name") + "/"`,
-	} {
-		t.Run(expression, func(t *testing.T) {
-			t.Parallel()
-			store := &objectStore{}
-			sink := newTestSink(t, store, validSpec(map[string]any{"logs": expression}))
-
-			err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("..", "one")})
-			require.ErrorIs(t, err, domain.ErrEventRejected)
-			require.Empty(t, store.objects())
-		})
-	}
+	// The valid group is not uploaded either: every key is checked before the first upload.
+	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one", "invalid", "two")})
+	require.ErrorIs(t, err, domain.ErrEventRejected)
+	require.Empty(t, store.objects())
 }
 
 func TestNotifyClassifiesUploadErrors(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		code     string
+		name     string
+		err      error
 		rejected bool
 	}{
-		{code: "XMinioInvalidObjectName", rejected: true},
-		{code: "KeyTooLongError", rejected: true},
-		{code: "AccessDenied"},
-		{code: "SlowDown"},
-		{code: "InternalError"},
+		{name: "rejected", err: fmt.Errorf("%w: key refused", contract.ErrRejected), rejected: true},
+		{name: "temporary", err: errors.New("connection refused")},
 	}
 	for _, tt := range tests {
-		t.Run(tt.code, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			store := &objectStore{fail: func(string) error { return minio.ErrorResponse{Code: tt.code} }}
+			store := &objectStore{fail: func(string) error { return tt.err }}
 			sink := newTestSink(t, store, validSpec(map[string]any{"logs": `"logs/"`}))
 
 			err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")})
-			require.Error(t, err)
+			require.ErrorIs(t, err, tt.err)
 			require.Equal(t, tt.rejected, errors.Is(err, domain.ErrEventRejected))
 		})
 	}
@@ -356,9 +347,9 @@ func TestNotifyRetriesEventWhenAnyUploadFailsTemporarily(t *testing.T) {
 	t.Parallel()
 	store := &objectStore{fail: func(key string) error {
 		if strings.HasPrefix(key, "logs/bad/") {
-			return minio.ErrorResponse{Code: "InvalidArgument"}
+			return fmt.Errorf("%w: key refused", contract.ErrRejected)
 		}
-		return minio.ErrorResponse{Code: "SlowDown"}
+		return errors.New("slow down")
 	}}
 	sink := newTestSink(t, store, validSpec(map[string]any{
 		"logs": `"logs/" + resource.attributes.get_attr("service.name") + "/"`,
@@ -383,7 +374,7 @@ func TestNotifyRejectsCollidingSignalKeys(t *testing.T) {
 		}},
 	})
 	require.ErrorIs(t, err, domain.ErrEventRejected)
-	require.ErrorContains(t, err, "resolve to the same S3 key")
+	require.ErrorContains(t, err, "resolve to the same object key")
 	require.Empty(t, store.objects())
 }
 

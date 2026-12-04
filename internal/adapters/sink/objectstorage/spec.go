@@ -3,21 +3,13 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-package s3
+package objectstorage
 
-// Spec configures an S3-compatible object storage sink using the MinIO client.
+// Spec is the spec of an object storage sink. The driver's options are under
+// the driver's name, e.g. `s3: {bucket: ...}`, and are passed to the driver.
 type Spec struct {
-	// HTTP or HTTPS object storage endpoint, including its scheme.
-	Endpoint string `json:"endpoint" validate:"required,url"`
-	// Existing destination bucket.
-	Bucket string `json:"bucket" validate:"required"`
-	// S3 region when the endpoint requires one.
-	Region string `json:"region,omitempty"`
-	// Use path-style addressing (/bucket/key).
-	ForcePathStyle bool `json:"force_path_style,omitempty" default:"false"`
-
-	// Static credentials. By default the sink reads AWS environment credentials.
-	Credentials *CredentialsSpec `json:"credentials,omitempty"`
+	// The storage API: `s3` (AWS and S3-compatible stores).
+	Driver string `json:"driver" validate:"required"`
 
 	// CEL key prefix expression for each signal to upload.
 	ObjectKey *ObjectKeySpec `json:"object_key" validate:"required"`
@@ -31,15 +23,6 @@ type Spec struct {
 	Timeout string `json:"timeout,omitempty" default:"5s"`
 	// Payload compression, either none or gzip.
 	Compression string `json:"compression,omitempty" validate:"omitempty,oneof=none gzip" default:"none"`
-}
-
-type CredentialsSpec struct {
-	// Access key for static credentials.
-	AccessKeyID string `json:"access_key_id" validate:"required"`
-	// Secret key for static credentials.
-	SecretAccessKey string `json:"secret_access_key" validate:"required"`
-	// Session token for temporary static credentials.
-	SessionToken string `json:"session_token,omitempty"`
 }
 
 // ObjectKeySpec holds a CEL expression per signal; signals without an expression

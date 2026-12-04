@@ -1,4 +1,4 @@
-# S3 sink example
+# Object storage sink example (S3)
 
 This example sends OTLP logs, metrics and traces to the SeaweedFS S3-compatible endpoint.
 
@@ -46,4 +46,4 @@ The sample writes a gzip-compressed OTLP protobuf object under `logs/quickstart/
 
 ## Standalone Tram
 
-The [JSON stream](../config/otlp_s3.json) uses `http://localhost:8333`. To use the Kubernetes SeaweedFS instance from standalone Tram, forward it with `kubectl port-forward service/seaweedfs 8333:8333`. For another S3 endpoint, set the endpoint, bucket and credentials in the JSON stream.
+The [JSON stream](../config/otlp_s3.json) uses `http://localhost:8333`. To use the Kubernetes SeaweedFS instance from standalone Tram, forward it with `kubectl port-forward service/seaweedfs 8333:8333`. For another S3 endpoint, set the endpoint, bucket and credentials under `s3` in the JSON stream.
