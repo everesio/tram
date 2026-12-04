@@ -9,6 +9,7 @@ package s3
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -129,6 +130,10 @@ func (s *Sink) Notify(ctx context.Context, event *domain.Event) error {
 	}
 	for _, object := range objects {
 		if uploadErr := s.upload(ctx, object); uploadErr != nil {
+			if objectRejected(uploadErr) {
+				s.logger.WarnContext(ctx, "S3 rejected object, rejecting event", slog.Any("error", uploadErr))
+				return fmt.Errorf("%w: upload %s object: %w", domain.ErrEventRejected, object.signal, uploadErr)
+			}
 			return fmt.Errorf("upload %s object: %w", object.signal, uploadErr)
 		}
 	}
@@ -139,7 +144,7 @@ func prepareObjects(objects []object) error {
 	keys := make(map[string]domain.Signal, len(objects))
 	for i := range objects {
 		part := &objects[i]
-		if err := s3utils.CheckValidObjectName(part.key); err != nil {
+		if err := checkObjectKey(part.key); err != nil {
 			return fmt.Errorf("invalid %s object key: %w", part.signal, err)
 		}
 		if previous, found := keys[part.key]; found {
@@ -153,6 +158,38 @@ func prepareObjects(objects []object) error {
 		part.data = data
 	}
 	return nil
+}
+
+// checkObjectKey also rejects keys that AWS accepts but other S3-compatible stores such as
+// MinIO refuse: a leading slash, empty segments and "." or ".." segments.
+func checkObjectKey(key string) error {
+	if err := s3utils.CheckValidObjectName(key); err != nil {
+		return err
+	}
+	for segment := range strings.SplitSeq(key, "/") {
+		switch segment {
+		case "":
+			return fmt.Errorf("key %q has a leading slash or an empty path segment", key)
+		case ".", "..":
+			return fmt.Errorf("key %q has a %q path segment", key, segment)
+		}
+	}
+	return nil
+}
+
+// objectRejected reports whether the store refused the object itself. Retrying the same key or
+// payload fails again, so the sink rejects the event instead.
+func objectRejected(err error) bool {
+	response, ok := errors.AsType[minio.ErrorResponse](err)
+	if !ok {
+		return false
+	}
+	switch response.Code {
+	case "InvalidArgument", "InvalidObjectName", "KeyTooLongError", "EntityTooLarge", "XMinioInvalidObjectName":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Sink) partition(event *domain.Event, capturedAt celentry.Option) ([]object, error) {

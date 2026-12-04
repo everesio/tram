@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -41,6 +42,7 @@ type uploadedObject struct {
 type objectStore struct {
 	mu   sync.Mutex
 	puts []uploadedObject
+	err  error
 }
 
 func (s *objectStore) PutObject(
@@ -51,6 +53,9 @@ func (s *objectStore) PutObject(
 	_ int64,
 	options minio.PutObjectOptions,
 ) (minio.UploadInfo, error) {
+	if s.err != nil {
+		return minio.UploadInfo{}, s.err
+	}
 	body, err := io.ReadAll(reader)
 	if err != nil {
 		return minio.UploadInfo{}, err
@@ -269,6 +274,53 @@ func TestNotifyRejectsInvalidObjectKey(t *testing.T) {
 	err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")})
 	require.ErrorIs(t, err, domain.ErrEventRejected)
 	require.Empty(t, store.objects())
+}
+
+func TestNotifyRejectsKeysWithInvalidSegments(t *testing.T) {
+	t.Parallel()
+
+	for _, expression := range []string{
+		`"/logs/"`,
+		`"logs/" + resource.attributes.get_attr("missing") + "/"`,
+		`"logs/./"`,
+		`"logs/" + resource.attributes.get_attr("service.name") + "/"`,
+	} {
+		t.Run(expression, func(t *testing.T) {
+			t.Parallel()
+			store := &objectStore{}
+			sink := newTestSink(t, store, validSpec(map[string]any{"logs": expression}))
+
+			err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("..", "one")})
+			require.ErrorIs(t, err, domain.ErrEventRejected)
+			require.Empty(t, store.objects())
+		})
+	}
+}
+
+func TestNotifyClassifiesUploadErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		code     string
+		rejected bool
+	}{
+		{code: "XMinioInvalidObjectName", rejected: true},
+		{code: "KeyTooLongError", rejected: true},
+		{code: "AccessDenied"},
+		{code: "SlowDown"},
+		{code: "InternalError"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.code, func(t *testing.T) {
+			t.Parallel()
+			store := &objectStore{err: minio.ErrorResponse{Code: tt.code}}
+			sink := newTestSink(t, store, validSpec(map[string]any{"logs": `"logs/"`}))
+
+			err := sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")})
+			require.Error(t, err)
+			require.Equal(t, tt.rejected, errors.Is(err, domain.ErrEventRejected))
+		})
+	}
 }
 
 func TestNotifyRejectsCollidingSignalKeys(t *testing.T) {
