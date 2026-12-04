@@ -1454,7 +1454,7 @@ Writes OTLP signal groups to an existing bucket in S3-compatible object storage.
 | `credentials` | object | No | - | Static credentials. By default the sink reads AWS environment credentials |
 | `object_key` | object | Yes | - | CEL key prefix expression for each signal to upload |
 | `filename_extension` | string | No | `pb` | Extension appended to generated object names |
-| `filename_append_uuid` | bool | No | `false` | Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time |
+| `filename_append_uuid` | bool | No | `true` | Append a UUIDv7 before the extension so every upload gets its own key and keys with the same prefix sort by creation time. Without it, a later upload to the same key overwrites the object |
 | `timeout` | string | No | `5s` | Timeout for each object upload as a Go duration. Use 0s for no timeout |
 | `compression` | string | No | `none` | Payload compression, either none or gzip |
 
@@ -1500,7 +1500,7 @@ Writes OTLP signal groups to an existing bucket in S3-compatible object storage.
 
 `timefmt(layout)` uses the UTC time captured once per event. `timefmt(timestamp, layout)` uses a CEL timestamp or an OTLP Unix-nanosecond field such as `record.time_unix_nano`. Both accept strftime directives such as `%Y/%m/%d`. With the configuration above, log keys look like `logs/checkout/2026/11/22/<uuid>.pb.gz`.
 
-The sink stores OTLP protobuf with content type `application/x-protobuf`. Gzip adds the `.gz` suffix and sets content encoding to `gzip`. The sink uploads each group sequentially and applies its timeout to each upload. Use distinct prefixes for different signals. Without UUIDs, a later upload to the same key overwrites the object. With UUIDs, retrying an event after a partial upload can create duplicates.
+The sink stores OTLP protobuf with content type `application/x-protobuf`. Gzip adds the `.gz` suffix and sets content encoding to `gzip`. The sink uploads each group sequentially and applies its timeout to each upload. By default every object name ends with a UUIDv7, so each upload gets its own key. If you set `filename_append_uuid` to `false`, a later upload to the same key overwrites the object, and different signals must use distinct prefixes. With UUIDs, retrying an event after a partial upload can create duplicates.
 
 If `credentials` is omitted, the sink reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_SESSION_TOKEN` from the environment. The Kubernetes example deploys SeaweedFS with a preconfigured bucket. [SeaweedFS example](examples/s3/README.md)
 

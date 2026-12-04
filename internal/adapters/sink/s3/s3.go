@@ -230,7 +230,7 @@ func (s *Sink) upload(ctx context.Context, object object) error {
 
 func (s *Sink) objectName(prefix string) string {
 	name := prefix
-	if s.Spec().FilenameAppendUUID {
+	if appendUUID := s.Spec().FilenameAppendUUID; appendUUID == nil || *appendUUID {
 		name += uuid.NewV7().String()
 	}
 	if name != "" {

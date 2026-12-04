@@ -2854,8 +2854,8 @@
         "name": "filename_append_uuid",
         "type": "bool",
         "required": "No",
-        "default": "false",
-        "description": "Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time"
+        "default": "true",
+        "description": "Append a UUIDv7 before the extension so every upload gets its own key and keys with the same prefix sort by creation time. Without it, a later upload to the same key overwrites the object"
       },
       {
         "name": "timeout",
@@ -2923,8 +2923,8 @@
             "name": "filename_append_uuid",
             "type": "bool",
             "required": "No",
-            "default": "false",
-            "description": "Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time"
+            "default": "true",
+            "description": "Append a UUIDv7 before the extension so every upload gets its own key and keys with the same prefix sort by creation time. Without it, a later upload to the same key overwrites the object"
           },
           {
             "name": "timeout",
@@ -3079,8 +3079,8 @@
         },
         "filename_append_uuid": {
           "type": "boolean",
-          "description": "Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time.",
-          "default": false
+          "description": "Append a UUIDv7 before the extension so every upload gets its own key and keys with the same prefix sort\nby creation time. Without it, a later upload to the same key overwrites the object.",
+          "default": true
         },
         "timeout": {
           "type": "string",

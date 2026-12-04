@@ -24,8 +24,9 @@ type Spec struct {
 
 	// Extension appended to generated object names.
 	FilenameExtension string `json:"filename_extension,omitempty" default:"pb"`
-	// Append a UUIDv7 before the extension so keys with the same prefix sort by filename creation time.
-	FilenameAppendUUID bool `json:"filename_append_uuid,omitempty" default:"false"`
+	// Append a UUIDv7 before the extension so every upload gets its own key and keys with the same prefix sort
+	// by creation time. Without it, a later upload to the same key overwrites the object.
+	FilenameAppendUUID *bool `json:"filename_append_uuid,omitempty" default:"true"`
 	// Timeout for each object upload as a Go duration. Use 0s for no timeout.
 	Timeout string `json:"timeout,omitempty" default:"5s"`
 	// Payload compression, either none or gzip.

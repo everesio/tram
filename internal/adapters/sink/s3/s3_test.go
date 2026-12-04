@@ -245,6 +245,22 @@ func TestNotifyGroupsLogsByObjectKeyExpression(t *testing.T) {
 	require.Equal(t, []string{"three"}, byService["worker"])
 }
 
+func TestObjectNameAppendsUUIDByDefault(t *testing.T) {
+	t.Parallel()
+	store := &objectStore{}
+	sink := newTestSink(t, store, validSpec(map[string]any{"logs": `"logs/"`}))
+	for range 2 {
+		require.NoError(t, sink.Notify(t.Context(), &domain.Event{Logs: testLogs("api", "one")}))
+	}
+
+	objects := store.objects()
+	require.Len(t, objects, 2)
+	require.NotEqual(t, objects[0].key, objects[1].key)
+	for _, object := range objects {
+		require.Regexp(t, `^logs/[0-9a-f-]{36}\.pb$`, object.key)
+	}
+}
+
 func TestNotifyRejectsInvalidObjectKey(t *testing.T) {
 	t.Parallel()
 	store := &objectStore{}
@@ -258,7 +274,9 @@ func TestNotifyRejectsInvalidObjectKey(t *testing.T) {
 func TestNotifyRejectsCollidingSignalKeys(t *testing.T) {
 	t.Parallel()
 	store := &objectStore{}
-	sink := newTestSink(t, store, validSpec(map[string]any{"logs": `"same"`, "traces": `"same"`}))
+	spec := validSpec(map[string]any{"logs": `"same"`, "traces": `"same"`})
+	spec["filename_append_uuid"] = false
+	sink := newTestSink(t, store, spec)
 
 	err := sink.Notify(t.Context(), &domain.Event{
 		Logs: testLogs("api", "one"),
