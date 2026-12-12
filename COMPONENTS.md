@@ -233,15 +233,15 @@ Each request costs a fixed amount on top of its records, so small requests are e
 <!-- BEGIN benchreport:component:otlp-source -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| OTLP source: decoding a request | 1.53 µs | 1.95 µs | 34.3 | 655 k | ±8% |
-| OTLP source over gRPC: request with the client's encoding | 2.74 µs | 3.15 µs | 34.4 | 365 k | ±20% ⚠️ |
+| OTLP source: decoding a request | 1.57 µs | 2.00 µs | 34.3 | 636 k | ±5% |
+| OTLP source over gRPC: request with the client's encoding | 2.54 µs | 2.94 µs | 34.4 | 394 k | ±1% |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| OTLP source: request with one record | 6.76 µs | 10.29 µs | 87 | ±6% |
-| OTLP source over gRPC: request with one record | 31.84 µs | 42.36 µs | 235 | ±5% |
+| OTLP source: request with one record | 6.80 µs | 10.21 µs | 87 | ±8% |
+| OTLP source over gRPC: request with one record | 31.83 µs | 42.20 µs | 235 | ±2% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:otlp-source -->
 
 ### Broker Source
@@ -259,6 +259,7 @@ Receives OTLP data from a message broker chosen by `driver` (driver options unde
 | `signal` | string | Yes | - | What every message holds: `logs`, `metrics` or `traces`. Messages name no signal themselves, so a source reads one signal; read several with one source each |
 | `workers` | int | No | `1` | Number of messages processed concurrently (1-10000) |
 | `partition` | object | No | - | Reads the partition of a key from data a Broker Sink spread over partitions, see its fields below |
+| `claim_check` | object | No | - | Fetches the objects that claims of a Broker Sink's claim check point to. Messages without a claim are read as before |
 | `amqp` | object | With `driver: amqp` | - | Options of the `amqp` driver, see below |
 | `kafka` | object | With `driver: kafka` | - | Options of the `kafka` driver, see below |
 | `nats` | object | With `driver: nats` | - | Options of the `nats` driver, see below |
@@ -269,6 +270,13 @@ Receives OTLP data from a message broker chosen by `driver` (driver options unde
 |-------|------|----------|---------|-------------|
 | `count` | int | Yes | - | Number of partitions, from 1 to 1024, as in the Broker Sink that wrote the data |
 | `key` | string | Yes | - | The key whose partition the source reads, e.g. a tenant. `{partition}` in the options of the driver is replaced by its partition |
+
+**Fields of `claim_check`:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `driver` | string | Yes | - | The object storage: `s3` (AWS and S3-compatible stores). Its options go under its name, as in the Object Storage Sink, and name the bucket the sink stores into |
+| `timeout` | string | No | `5s` | Timeout for each fetch as a Go duration. Use 0s for no timeout |
 
 **Options of the `amqp` driver:**
 
@@ -351,6 +359,7 @@ Receives OTLP data from a message broker chosen by `driver` (driver options unde
     - Up to `workers` messages are processed at the same time. The driver buffers only as many messages as there are workers, so no message waits long for a worker while its acknowledgement deadline runs
     - A `batch` stage after the source holds up to `workers` messages, since every message waits for its batch to be delivered before it is acknowledged. To let batches fill up to `max_records` before their `timeout`, set `workers` to at least `max_records` divided by the records per message
     - Stopping or updating the source interrupts waiting for new messages right away; messages being processed are still delivered and acknowledged
+    - With `claim_check`, a message holding a claim of the [Broker Sink](#broker-claim-check) is replaced by the object it names, from the bucket in the source's own options, before it is decompressed and decoded; messages without a claim are read as before. An object that is missing, e.g. removed by the bucket's lifecycle rule, or whose size or SHA-256 differs from the claim is rejected, so the broker's dead-letter handling applies; an object above 256 MiB is rejected unread. A store that fails or does not answer within `timeout` has the message redelivered after 5 seconds. Without `claim_check`, a claim is not valid OTLP data and is rejected
     - With `partition`, the source computes the partition of `key` like the [Broker Sink](#broker-partitioning) and replaces `{partition}` in every option of the driver. Without `partition`, the options must not contain it; with it, at least one must
     - **NATS:** the consumer starts at the beginning of the stream. A durable consumer continues where it stopped. Its `MaxAckPending` is twice `workers`, at least 1,000, the JetStream default; the limit applies across all TRAM replicas that share a durable consumer
     - **NATS:** with large messages and many workers, NATS can have a lot of data to send to the source at once. If that exceeds what the server buffers for one connection (`max_pending`, 64 MB by default), the server disconnects the source as a slow consumer, and the messages it had sent come again after their acknowledgement deadline. Lower `workers`, or raise `max_pending` above `workers` × message size
@@ -367,12 +376,21 @@ Workers process messages in parallel; more `workers` lower the cost per record u
 <!-- BEGIN benchreport:component:broker-source -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| Broker source (NATS), 1 worker | 1.73 µs | 2.51 µs | 34.2 | 580 k | ±2% |
-| Broker source (NATS), 8 workers | 271.1 ns | 2.47 µs | 34.2 | 3.69 M | ±1% |
-| Broker source (Kafka), 8 workers | 259.0 ns | 2.14 µs | 34.2 | 3.86 M | ±2% |
-| Broker source (AMQP), 8 workers | 282.1 ns | 2.63 µs | 34.3 | 3.54 M | ±1% |
+| Broker source (NATS), 1 worker | 1.75 µs | 2.54 µs | 34.2 | 570 k | ±3% |
+| Broker source (NATS), 8 workers | 267.5 ns | 2.44 µs | 34.2 | 3.74 M | ±1% |
+| Broker source (Kafka), 8 workers | 261.6 ns | 2.13 µs | 34.2 | 3.82 M | ±2% |
+| Broker source (AMQP), 8 workers | 280.6 ns | 2.63 µs | 34.3 | 3.56 M | ±1% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+| Component | Per event | CPU per event | Allocs per event | Spread |
+|---|---|---|---|---|
+| Broker source (NATS), 8 workers: 64 KiB body in the message | 58.87 µs | 143.05 µs | 34 | ±3% |
+| Broker source (NATS), 8 workers: 64 KiB body with claim check (SeaweedFS) | 119.26 µs | 473.13 µs | 429 | ±1% |
+| Broker source (NATS), 8 workers: 512 KiB body in the message | 268.96 µs | 691.43 µs | 35 | ±14% ⚠️ |
+| Broker source (NATS), 8 workers: 512 KiB body with claim check (SeaweedFS) | 250.13 µs | 1.2 ms | 436 | ±4% |
+| Broker source (NATS), 8 workers: 1 MiB body with claim check (SeaweedFS) | 369.12 µs | 1.9 ms | 439 | ±2% |
+| Broker source (NATS), 8 workers: 8 MiB body with claim check (SeaweedFS) | 2.3 ms | 12.0 ms | 442 | ±7% |
+
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:broker-source -->
 
 ---
@@ -429,14 +447,14 @@ Every delivered event is removed from the queue, which writes to disk too, so si
 <!-- BEGIN benchreport:component:buffer-source -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| Buffer source (SQLite), 1 worker | 1.68 µs | 3.27 µs | 34.3 | 597 k | ±5% |
-| Buffer source (SQLite), 8 workers | 363.1 ns | 2.84 µs | 34.3 | 2.75 M | ±0% |
+| Buffer source (SQLite), 1 worker | 1.72 µs | 3.42 µs | 34.3 | 583 k | ±8% |
+| Buffer source (SQLite), 8 workers | 355.8 ns | 2.85 µs | 34.3 | 2.81 M | ±0% |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| Buffer source (SQLite): one record, 1 worker | 60.12 µs | 71.90 µs | 106 | ±45% ⚠️ |
+| Buffer source (SQLite): one record, 1 worker | 65.16 µs | 77.90 µs | 106 | ±23% ⚠️ |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:buffer-source -->
 
 ## 🔧 Stages
@@ -552,10 +570,10 @@ The expression runs once per log record, data point or span. Put filters early i
 <!-- BEGIN benchreport:component:filter -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| filter (CEL), keeping half of the records | 1.06 µs | 1.25 µs | 12.1 | 942 k | ±10% |
-| filter (CEL), keeping all records | 456.7 ns | 557.8 ns | 5.0 | 2.19 M | ±11% ⚠️ |
+| filter (CEL), keeping half of the records | 1.05 µs | 1.23 µs | 12.1 | 956 k | ±2% |
+| filter (CEL), keeping all records | 447.8 ns | 552.3 ns | 5.0 | 2.23 M | ±3% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:filter -->
 
 ### Validation Stage
@@ -656,10 +674,10 @@ An expression that only looks at resources is far cheaper than one that walks ev
 <!-- BEGIN benchreport:component:validation -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| validation (CEL), record-level expression | 417.1 ns | 521.2 ns | 5.1 | 2.40 M | ±6% |
-| validation (CEL), resource-level expression | 8.9 ns | 10.6 ns | 0.1 | 111.79 M | ±6% |
+| validation (CEL), record-level expression | 455.6 ns | 569.2 ns | 5.1 | 2.19 M | ±4% |
+| validation (CEL), resource-level expression | 10.4 ns | 12.3 ns | 0.1 | 95.85 M | ±24% ⚠️ |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:validation -->
 
 ### Batch Stage
@@ -710,13 +728,13 @@ Batching costs little per record and lowers the fixed costs per event of everyth
 <!-- BEGIN benchreport:component:batch -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| batch, 8 concurrent callers | 0.5 ns | 2.6 ns | 0.0 | 2.06 G | ±1% |
+| batch, 8 concurrent callers | 0.5 ns | 2.7 ns | 0.0 | 2.07 G | ±3% |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| batch, one caller | 1.72 µs | 2.66 µs | 15 | ±16% ⚠️ |
+| batch, one caller | 1.61 µs | 2.47 µs | 15 | ±6% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:batch -->
 
 ### Delay Stage
@@ -978,10 +996,10 @@ Encrypting several fields of an entry costs one encryption; every field adds the
 <!-- BEGIN benchreport:component:encryption -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| encryption, body only | 666.7 ns | 1.36 µs | 13.0 | 1.50 M | ±2% |
-| encryption, body and attributes | 1.56 µs | 3.18 µs | 18.0 | 643 k | ±3% |
+| encryption, body only | 683.7 ns | 1.39 µs | 13.0 | 1.46 M | ±2% |
+| encryption, body and attributes | 1.58 µs | 3.23 µs | 18.0 | 632 k | ±4% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:encryption -->
 
 ### Decryption Stage
@@ -1109,10 +1127,10 @@ Decrypting an entry costs one decryption plus reading its fields back; every fie
 <!-- BEGIN benchreport:component:decryption -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| decryption, body only | 639.1 ns | 974.0 ns | 12.0 | 1.56 M | ±3% |
-| decryption, body and attributes | 2.33 µs | 3.25 µs | 57.0 | 430 k | ±2% |
+| decryption, body only | 644.2 ns | 972.7 ns | 12.0 | 1.55 M | ±3% |
+| decryption, body and attributes | 2.23 µs | 3.13 µs | 57.0 | 448 k | ±3% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:decryption -->
 
 ### No-op Stage
@@ -1142,13 +1160,13 @@ The baseline cost of a stage: what passing an event through one more stage costs
 <!-- BEGIN benchreport:component:noop -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| noop stage | 1.1 ns | 1.4 ns | 0.0 | 909.09 M | ±3% |
+| noop stage | 1.1 ns | 1.4 ns | 0.0 | 917.43 M | ±1% |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| Each additional noop stage | 494.6 ns | 667.6 ns | 7 | ±3% |
+| Each additional noop stage | 497.4 ns | 666.6 ns | 7 | ±1% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:noop -->
 
 ### Value Map Stage
@@ -1267,10 +1285,10 @@ Mapping a resource attribute runs once per resource instead of once per record, 
 <!-- BEGIN benchreport:component:value-map -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| value_map, mapping a record attribute | 150.8 ns | 359.2 ns | 5.0 | 6.63 M | ±2% |
-| value_map, mapping a resource attribute | 151.9 ns | 360.1 ns | 5.0 | 6.58 M | ±3% |
+| value_map, mapping a record attribute | 157.4 ns | 371.1 ns | 5.0 | 6.35 M | ±3% |
+| value_map, mapping a resource attribute | 153.6 ns | 364.0 ns | 5.0 | 6.51 M | ±1% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:value-map -->
 
 ### Transform Stage
@@ -1397,11 +1415,11 @@ Entry statements are evaluated once per log record, data point or span, and ever
 <!-- BEGIN benchreport:component:transform -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| transform (CEL), one entry statement | 757.1 ns | 1.20 µs | 13.1 | 1.32 M | ±10% |
-| transform (CEL), four entry statements of a normalization | 1.03 µs | 1.60 µs | 18.1 | 970 k | ±6% |
-| transform (CEL), one resource statement | 102.7 ns | 259.7 ns | 3.2 | 9.73 M | ±1% |
+| transform (CEL), one entry statement | 823.9 ns | 1.27 µs | 13.1 | 1.21 M | ±7% |
+| transform (CEL), four entry statements of a normalization | 1.04 µs | 1.63 µs | 18.1 | 963 k | ±4% |
+| transform (CEL), one resource statement | 106.9 ns | 267.5 ns | 3.2 | 9.35 M | ±3% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:transform -->
 
 ---
@@ -1600,13 +1618,13 @@ Every request waits for the destination's answer, which dominates small events; 
 <!-- BEGIN benchreport:component:otlp-sink -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| OTLP sink: encode and send over loopback | 1.02 µs | 1.19 µs | 0.1 | 982 k | ±11% ⚠️ |
+| OTLP sink: encode and send over loopback | 1.01 µs | 1.18 µs | 0.1 | 988 k | ±8% |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| OTLP sink: one record (waits for the answer) | 31.93 µs | 48.39 µs | 92 | ±16% ⚠️ |
+| OTLP sink: one record (waits for the answer) | 31.37 µs | 47.66 µs | 92 | ±8% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:otlp-sink -->
 
 ### Object Storage Sink
@@ -1689,7 +1707,7 @@ If `s3.credentials` is omitted, the driver reads `AWS_ACCESS_KEY_ID`, `AWS_SECRE
 
 ### Broker Sink
 
-Sends OTLP data to a message broker chosen by `driver` (driver options under `nats:`, `kafka:`, `amqp:`). A CEL expression per signal computes each record's destination; the records of one signal and destination become one message, optionally compressed (see [Compression](#broker-compression)). The broker is set up outside TRAM: the sink creates no lines, topics or queues.
+Sends OTLP data to a message broker chosen by `driver` (driver options under `nats:`, `kafka:`, `amqp:`). A CEL expression per signal computes each record's destination; the records of one signal and destination become one message, optionally compressed (see [Compression](#broker-compression)). With `claim_check`, the message bodies are stored in object storage and the broker carries only small claims (see [Claim Check](#broker-claim-check)). The broker is set up outside TRAM: the sink creates no lines, topics or queues.
 
 **Type:** `broker`
 
@@ -1705,6 +1723,7 @@ Sends OTLP data to a message broker chosen by `driver` (driver options under `na
 | `oversize` | string | No | `reject` | What the sink does with a message larger than the limit: `reject` the event, or `split` its records over messages that fit, see Oversize |
 | `max_payload_bytes` | int | No | `the broker's limit` | Largest message body the sink sends, in bytes. The broker's own limit, e.g. NATS `max_payload`, applies too, so this can only lower it |
 | `compression` | string | No | `none` | Compresses every message body: `none`, `gzip` or `zstd`, see Compression. Sources read compressed and plain bodies alike, so it needs no setting there |
+| `claim_check` | object | No | - | Stores message bodies as objects and sends a claim in their place, see Claim check |
 | `amqp` | object | With `driver: amqp` | - | Options of the `amqp` driver, see below |
 | `kafka` | object | With `driver: kafka` | - | Options of the `kafka` driver, see below |
 | `nats` | object | With `driver: nats` | - | Options of the `nats` driver, see below |
@@ -1725,6 +1744,23 @@ Sends OTLP data to a message broker chosen by `driver` (driver options under `na
 | `logs` | string | No | - | CEL expression returning the key of a log record, with `destination.logs`. It has the same variables as the destination expression, without `partition` |
 | `metrics` | string | No | - | CEL expression returning the key of a metric data point, with `destination.metrics` |
 | `traces` | string | No | - | CEL expression returning the key of a span, with `destination.traces` |
+
+**Fields of `claim_check`:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `driver` | string | Yes | - | The object storage: `s3` (AWS and S3-compatible stores). Its options go under its name, as in the Object Storage Sink |
+| `key` | object | Yes | - | CEL expressions per signal that return the key prefix of each record's object, e.g. a tenant. Only signals with an expression go through the claim check; the others stay in the message |
+| `threshold_bytes` | int | No | `0` | Bodies up to this size in bytes stay in the message; 0 stores every body. A body larger than the broker's limit is always stored |
+| `timeout` | string | No | `5s` | Timeout for each upload as a Go duration. Use 0s for no timeout |
+
+**Fields of `key`:**
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `logs` | string | One of `logs`, `metrics`, `traces` | - | CEL expression returning the key prefix of a log record's object |
+| `metrics` | string | One of `metrics`, `logs`, `traces` | - | CEL expression returning the key prefix of a metric data point's object |
+| `traces` | string | One of `traces`, `logs`, `metrics` | - | CEL expression returning the key prefix of a span's object |
 
 **Options of the `amqp` driver:**
 
@@ -1853,6 +1889,45 @@ With `compression: zstd` or `gzip`, the sink compresses every message body, see 
 - `max_payload_bytes`, the broker's limit and `oversize: split` measure the compressed body
 - **Kafka** can compress batches itself (producer option); compressing in the sink as well gains little there
 
+#### Broker Claim Check
+
+With `claim_check`, the sink stores each message body as an object and publishes a small claim in its place; a [Broker Source](#broker-source) with `claim_check` fetches the object and passes on its data as if it had come in the message. The broker then carries only claims of about 200 bytes, so its message size limit and disk no longer bound the data, and the same works with every driver. The object storage is the one of the [Object Storage Sink](#object-storage-sink), with the same driver options:
+
+```yaml
+# sink
+type: broker
+spec:
+  driver: nats
+  nats: { url: nats://nats:4222 }
+  destination:
+    logs: "'audit.' + resource.attributes.get_attr('tenant') + '.logs'"
+  compression: zstd
+  claim_check:
+    driver: s3
+    s3: { endpoint: https://s3.example.com, bucket: tram-claims }
+    key:
+      logs: "resource.attributes.get_attr('tenant') + '/' + timefmt('%Y/%m/%d/')"
+    threshold_bytes: 65536
+---
+# source
+type: broker
+spec:
+  driver: nats
+  signal: logs
+  nats: { url: nats://nats:4222, subject: audit.tenant-a.logs, durable: audit }
+  claim_check:
+    driver: s3
+    s3: { endpoint: https://s3.example.com, bucket: tram-claims }
+```
+
+- **Per signal and key.** `key` holds a CEL expression per signal, with the variables of the destination expressions (and `timefmt`, as in the Object Storage Sink). It returns the key prefix of a record's object, e.g. its tenant, so each tenant's data lands under its own prefix. The records of one signal, destination and prefix become one object; one destination with several prefixes publishes one claim per prefix. Signals without an expression stay in the message
+- **Order:** the sink groups the records, encodes each group as OTLP protobuf, compresses it with `compression`, stores it as `<prefix><UUIDv7>.otlp.pb` (`.gz`, `.zst` when compressed, with the content encoding set) and publishes the claim. All objects of an event are stored, up to 8 at once, before any of its messages is published
+- **Threshold:** bodies up to `threshold_bytes` stay in the message, larger ones are stored; with 0, every body of the signal is stored. A body above the broker's limit is stored whatever the threshold, so `oversize` and `max_payload_bytes` apply only to bodies that stay in the message
+- **Failures:** a store that fails or does not answer within `timeout` fails the event, and the source retries it; nothing of the event is published. A key the store refuses, e.g. with an empty path segment, rejects the event. Objects stored before a failure stay without a claim
+- **Cleanup:** TRAM deletes no objects: a claim may be delivered again, and several sources may read it. Give the bucket a lifecycle rule that expires objects after the longest time a message can stay in the broker, retries included. This also removes objects left by failed events
+- **Access:** the sink needs to put objects, the source to get them. The source reads only from the bucket in its own options; a claim names just the key
+- The claim is JSON, `{"tram.claim":{"key":"…","size":…,"sha256":"…"}}`, with the size and SHA-256 of the object. Consumers other than TRAM fetch the object under `key` and read it like a message body
+
 #### Performance
 
 Every message waits for the broker's acknowledgement, which dominates small events; put a batch stage before the sink, so fewer, larger messages are published. The drivers differ most there; in the benchmarks, a single Kafka publish waits much longer than one to NATS or AMQP, so with Kafka a batch stage or many concurrent callers matter even more. Up to about ten destinations per event change the cost per record little; with hundreds, e.g. when a line routes a batch to many tenants, messages get small and the cost per record grows several times, up to a message per record. Batch per destination where possible, or route to fewer, coarser destinations first.
@@ -1860,20 +1935,30 @@ Every message waits for the broker's acknowledgement, which dominates small even
 <!-- BEGIN benchreport:component:broker-sink -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| Broker sink (NATS): group and publish, 10 subjects | 2.89 µs | 3.95 µs | 24.2 | 347 k | ±7% |
-| Broker sink (NATS): group and publish, 1 subject | 3.30 µs | 3.99 µs | 23.1 | 303 k | ±6% |
-| Broker sink (NATS): group and publish, 100 subjects | 3.78 µs | 5.41 µs | 30.3 | 265 k | ±3% |
-| Broker sink (NATS): group and publish, 1,000 subjects (a message per record) | 5.62 µs | 8.40 µs | 55.1 | 178 k | ±3% |
-| Broker sink (Kafka): group and publish, 10 topics | 13.27 µs | 4.76 µs | 24.2 | 75 k | ±10% ⚠️ |
-| Broker sink (AMQP): group and publish, 10 queues | 3.12 µs | 4.35 µs | 24.2 | 321 k | ±3% |
+| Broker sink (NATS): group and publish, 10 subjects | 2.88 µs | 3.95 µs | 24.2 | 347 k | ±5% |
+| Broker sink (NATS): group and publish, 1 subject | 3.06 µs | 3.68 µs | 23.1 | 327 k | ±3% |
+| Broker sink (NATS): group and publish, 100 subjects | 3.87 µs | 5.50 µs | 30.3 | 258 k | ±3% |
+| Broker sink (NATS): group and publish, 1,000 subjects (a message per record) | 5.73 µs | 8.53 µs | 55.1 | 174 k | ±4% |
+| Broker sink (Kafka): group and publish, 10 topics | 13.35 µs | 4.64 µs | 24.2 | 75 k | ±4% |
+| Broker sink (AMQP): group and publish, 10 queues | 3.41 µs | 4.65 µs | 24.2 | 293 k | ±6% |
+| Broker sink (in-memory broker): group and publish, 10 destinations | 1.82 µs | 1.90 µs | 12.0 | 551 k | ±38% ⚠️ |
+| Broker sink (in-memory broker): the same with claim check (in-memory store), 10 objects | 2.69 µs | 3.98 µs | 24.1 | 371 k | ±13% ⚠️ |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| Broker sink (NATS): one record (waits for the acknowledgement) | 44.56 µs | 32.32 µs | 60 | ±11% ⚠️ |
-| Broker sink (Kafka): one record (waits for the acknowledgement) | 10.5 ms | 283.61 µs | 79 | ±18% ⚠️ |
-| Broker sink (AMQP): one record (waits for the acknowledgement) | 72.48 µs | 48.84 µs | 64 | ±79% ⚠️ |
+| Broker sink (NATS): one record (waits for the acknowledgement) | 43.55 µs | 30.96 µs | 60 | ±7% |
+| Broker sink (Kafka): one record (waits for the acknowledgement) | 10.6 ms | 212.50 µs | 79 | ±18% ⚠️ |
+| Broker sink (AMQP): one record (waits for the acknowledgement) | 67.37 µs | 48.62 µs | 64 | ±89% ⚠️ |
+| Broker sink (NATS): 64 KiB body in the message | 108.79 µs | 98.03 µs | 40 | ±2% |
+| Broker sink (NATS): 64 KiB body with claim check (SeaweedFS) | 1.1 ms | 500.47 µs | 411 | ±198% ⚠️ |
+| Broker sink (NATS): 512 KiB body in the message | 495.46 µs | 444.56 µs | 41 | ±20% ⚠️ |
+| Broker sink (NATS): 512 KiB body with claim check (SeaweedFS) | 3.8 ms | 1.6 ms | 756 | ±4% |
+| Broker sink (NATS): 1 MiB body with claim check (SeaweedFS) | 7.1 ms | 2.9 ms | 1144 | ±5% |
+| Broker sink (NATS): 8 MiB body with claim check (SeaweedFS) | 40.0 ms | 14.1 ms | 6547 | ±6% |
+| Broker sink (Kafka): 1 MiB body with claim check (SeaweedFS) | 18.3 ms | 3.1 ms | 1199 | ±340% ⚠️ |
+| Broker sink (AMQP): 1 MiB body with claim check (SeaweedFS) | 7.2 ms | 3.0 ms | 1152 | ±435% ⚠️ |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:broker-sink -->
 
 ### Buffer Sink
@@ -1953,15 +2038,15 @@ Every commit is synced to disk, so one caller pays a sync per event; concurrent 
 <!-- BEGIN benchreport:component:buffer-sink -->
 | Component | Per record | CPU per record | Allocs per record | Records/s | Spread |
 |---|---|---|---|---|---|
-| Buffer sink (SQLite), one caller | 1.08 µs | 1.19 µs | 0.0 | 929 k | ±12% ⚠️ |
-| Buffer sink (SQLite), concurrent callers | 148.7 ns | 1.48 µs | 0.0 | 6.72 M | ±4% |
+| Buffer sink (SQLite), one caller | 1.06 µs | 1.18 µs | 0.0 | 941 k | ±3% |
+| Buffer sink (SQLite), concurrent callers | 151.9 ns | 1.49 µs | 0.0 | 6.58 M | ±4% |
 
 | Component | Per event | CPU per event | Allocs per event | Spread |
 |---|---|---|---|---|
-| Buffer sink (SQLite): one record, one caller (waits for the sync) | 24.80 µs | 28.17 µs | 42 | ±19% ⚠️ |
-| Buffer sink (SQLite): one record, concurrent callers | 8.82 µs | 16.41 µs | 23 | ±5% |
+| Buffer sink (SQLite): one record, one caller (waits for the sync) | 25.62 µs | 29.12 µs | 42 | ±22% ⚠️ |
+| Buffer sink (SQLite): one record, concurrent callers | 8.26 µs | 15.96 µs | 23 | ±10% |
 
-Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `e3adf40`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
+Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; compare with other components under [Where the Time Goes](BENCHMARK.md#where-the-time-goes).
 <!-- END benchreport:component:buffer-sink -->
 
 ## 🗜️ Compression
