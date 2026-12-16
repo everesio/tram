@@ -24,6 +24,13 @@ const (
 	metricKindSource = "source"
 )
 
+func durationBucketBoundaries() []float64 {
+	return []float64{
+		0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1,
+		0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60,
+	}
+}
+
 // MetricNames explicitly names the component dimensions of object storage
 // metrics. Use is the bounded label value that identifies why the store is used.
 type MetricNames struct {
@@ -93,11 +100,13 @@ func newMetricsStore(
 		metrics.Name(names.PutKind, names.Component, "put", "duration"),
 		metric.WithUnit("s"),
 		metric.WithDescription("Time spent putting an object"),
+		metric.WithExplicitBucketBoundaries(durationBucketBoundaries()...),
 	)
 	getDuration, errGetDuration := meter.Float64Histogram(
 		metrics.Name(names.GetKind, names.Component, "get", "duration"),
 		metric.WithUnit("s"),
 		metric.WithDescription("Time spent retrieving an object"),
+		metric.WithExplicitBucketBoundaries(durationBucketBoundaries()...),
 	)
 	putBytes, errPutBytes := meter.Int64Histogram(metrics.Name(names.PutKind, names.Component, "put", "bytes"),
 		metric.WithUnit("By"), metric.WithDescription("Bytes submitted when putting an object"))
