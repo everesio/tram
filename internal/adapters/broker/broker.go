@@ -106,6 +106,9 @@ type Delivery interface {
 type PublisherConfig struct {
 	// Name identifies the connection, e.g. in the broker's monitoring.
 	Name string
+	// Line and Node identify the sink that owns this publisher for metrics.
+	Line string
+	Node string
 	// MaxPending bounds the messages published but not yet acknowledged;
 	// Publish blocks at the bound. Always above 0.
 	MaxPending int

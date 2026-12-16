@@ -99,6 +99,8 @@ func newSink(
 	logger = logger.With(slog.String("sink", sink.Name))
 	publisher, err := p.driver.NewPublisher(p.opts, contract.PublisherConfig{
 		Name:       "sink " + sink.Name,
+		Line:       line.Name,
+		Node:       p.base.Name(),
 		MaxPending: maxPending(p.base.Spec()),
 	}, logger)
 	if err != nil {

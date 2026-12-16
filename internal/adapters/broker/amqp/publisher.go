@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/Azure/go-amqp"
+	"go.opentelemetry.io/otel"
 
 	"github.com/go-tram/tram/internal/adapters/broker"
 )
@@ -42,6 +43,7 @@ type publisher struct {
 	maxSenders     int
 	slots          chan struct{}
 	wg             sync.WaitGroup
+	ackMetrics     *ackMetrics
 
 	mu      sync.Mutex
 	senders map[string]*senderPool
@@ -77,6 +79,7 @@ func newPublisher(spec *PublisherSpec, cfg broker.PublisherConfig, logger *slog.
 		maxSenders:     maxSenders,
 		slots:          make(chan struct{}, cfg.MaxPending),
 		senders:        map[string]*senderPool{},
+		ackMetrics:     newAckMetrics(otel.GetMeterProvider(), cfg.Line, cfg.Node),
 	}
 }
 
@@ -120,6 +123,7 @@ func (p *publisher) Publish(ctx context.Context, m broker.Message) (broker.Ack, 
 	}
 
 	done := make(chan error, 1)
+	started := time.Now()
 	p.wg.Go(func() {
 		defer func() { <-p.slots }()
 		sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
@@ -130,7 +134,7 @@ func (p *publisher) Publish(ctx context.Context, m broker.Message) (broker.Ack, 
 		}
 		done <- sendErr
 	})
-	return ack(done), nil
+	return ack{done: done, started: started, metrics: p.ackMetrics}, nil
 }
 
 // linkTarget returns the AMQP link target address: empty for the shared
@@ -230,13 +234,19 @@ func (p *publisher) Close() error {
 	return p.session.close()
 }
 
-type ack chan error
+type ack struct {
+	done    <-chan error
+	started time.Time
+	metrics *ackMetrics
+}
 
 func (a ack) Wait(ctx context.Context) error {
+	var err error
 	select {
-	case err := <-a:
-		return err
+	case err = <-a.done:
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	a.metrics.record(ctx, a.started, err)
+	return err
 }
