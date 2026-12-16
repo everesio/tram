@@ -18,6 +18,9 @@
 //     which need a string; attr is the general one.
 //   - the string functions of CEL's strings extension, e.g. lowerAscii,
 //     upperAscii, split, replace, substring, trim and indexOf.
+//   - is_identifier(value): whether value contains only ASCII letters,
+//     digits, underscores or hyphens, with at least one character.
+//   - is_uuid(value): whether value is a lowercase, hyphenated UUID.
 package celenv
 
 import (
@@ -46,6 +49,11 @@ const (
 	MetricType      = "opentelemetry.proto.metrics.v1.Metric"
 	SpanType        = "opentelemetry.proto.trace.v1.Span"
 	keyValueType    = "opentelemetry.proto.common.v1.KeyValue"
+	uuidLength      = 36
+	uuidHyphen1     = 8
+	uuidHyphen2     = 13
+	uuidHyphen3     = 18
+	uuidHyphen4     = 23
 )
 
 var (
@@ -81,6 +89,14 @@ func New(opts ...cel.EnvOption) (*cel.Env, error) {
 			cel.MemberOverload("attributes_get_attr",
 				[]*cel.Type{cel.ListType(cel.ObjectType(keyValueType)), cel.StringType}, cel.StringType,
 				cel.BinaryBinding(getAttr)),
+		),
+		cel.Function("is_identifier",
+			cel.Overload("is_identifier_string", []*cel.Type{cel.StringType}, cel.BoolType,
+				cel.UnaryBinding(isIdentifier)),
+		),
+		cel.Function("is_uuid",
+			cel.Overload("is_uuid_string", []*cel.Type{cel.StringType}, cel.BoolType,
+				cel.UnaryBinding(isUUID)),
 		),
 	}
 	return cel.NewEnv(append(base, opts...)...)
@@ -135,4 +151,54 @@ func getAttr(list, key ref.Val) ref.Val {
 		return failure
 	}
 	return types.String(value.GetStringValue())
+}
+
+func isIdentifier(value ref.Val) ref.Val {
+	str, ok := value.(types.String)
+	if !ok {
+		return types.MaybeNoSuchOverloadErr(value)
+	}
+	if len(str) == 0 {
+		return types.False
+	}
+	for i := range len(str) {
+		c := str[i]
+		if !isASCIIIdentifierByte(c) {
+			return types.False
+		}
+	}
+	return types.True
+}
+
+func isUUID(value ref.Val) ref.Val {
+	str, ok := value.(types.String)
+	if !ok {
+		return types.MaybeNoSuchOverloadErr(value)
+	}
+	if len(str) != uuidLength {
+		return types.False
+	}
+	for i := range len(str) {
+		c := str[i]
+		switch i {
+		case uuidHyphen1, uuidHyphen2, uuidHyphen3, uuidHyphen4:
+			if c != '-' {
+				return types.False
+			}
+		default:
+			if !isLowerHexDigit(c) {
+				return types.False
+			}
+		}
+	}
+	return types.True
+}
+
+func isASCIIIdentifierByte(c byte) bool {
+	return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
+		('0' <= c && c <= '9') || c == '_' || c == '-'
+}
+
+func isLowerHexDigit(c byte) bool {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
 }
