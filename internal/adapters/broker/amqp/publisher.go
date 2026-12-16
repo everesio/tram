@@ -21,6 +21,9 @@ import (
 )
 
 const (
+	// Each sender serializes transfer-frame construction for concurrent sends.
+	// A small pool lets anonymous relay traffic use several senders.
+	defaultAnonymousSenderPoolSize = 16
 	// How long the broker may take to settle a message. Like the publish
 	// timeout of the NATS driver.
 	sendTimeout = 10 * time.Second
@@ -36,11 +39,12 @@ type publisher struct {
 	session        *session
 	maxBytes       int
 	anonymousRelay bool
+	maxSenders     int
 	slots          chan struct{}
 	wg             sync.WaitGroup
 
 	mu      sync.Mutex
-	senders map[string]sender
+	senders map[string]*senderPool
 }
 
 // sender is a link of one session generation.
@@ -49,13 +53,30 @@ type sender struct {
 	generation int
 }
 
+type senderPool struct {
+	links      []sender
+	generation int
+	next       int
+}
+
+func (p *senderPool) nextSender() sender {
+	s := p.links[p.next]
+	p.next = (p.next + 1) % len(p.links)
+	return s
+}
+
 func newPublisher(spec *PublisherSpec, cfg broker.PublisherConfig, logger *slog.Logger) *publisher {
+	maxSenders := 1
+	if spec.AnonymousRelay {
+		maxSenders = max(1, min(cfg.MaxPending, defaultAnonymousSenderPoolSize))
+	}
 	return &publisher{
 		session:        newSession(spec.ConnectionSpec, cfg.Name, logger),
 		maxBytes:       spec.MaxMessageBytes,
 		anonymousRelay: spec.AnonymousRelay,
+		maxSenders:     maxSenders,
 		slots:          make(chan struct{}, cfg.MaxPending),
-		senders:        map[string]sender{},
+		senders:        map[string]*senderPool{},
 	}
 }
 
@@ -132,8 +153,8 @@ func (p *publisher) message(m broker.Message) *amqp.Message {
 	return msg
 }
 
-// sender returns the sender link of target, attaching one if there is none for
-// the current session. An empty target attaches an anonymous relay link.
+// sender returns a sender link for target, attaching links up to the pool size
+// for the current session. An empty target attaches anonymous relay links.
 func (p *publisher) sender(ctx context.Context, target string) (sender, error) {
 	sess, generation, err := p.session.get(ctx)
 	if err != nil {
@@ -141,21 +162,31 @@ func (p *publisher) sender(ctx context.Context, target string) (sender, error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if s, ok := p.senders[target]; ok && s.generation == generation {
-		return s, nil
+	pool := p.senders[target]
+	if pool == nil || pool.generation != generation {
+		pool = &senderPool{generation: generation}
+		p.senders[target] = pool
+	}
+	if len(pool.links) >= p.maxSenders {
+		return pool.nextSender(), nil
 	}
 	attachCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 	link, err := sess.NewSender(attachCtx, target, nil)
 	if err != nil {
 		p.session.fail(generation, err)
+		if len(pool.links) > 0 && !broken(err) {
+			// A broker may limit links per session. Keep publishing through the
+			// links already attached if it refuses to grow this pool.
+			return pool.nextSender(), nil
+		}
 		if target == "" {
 			return sender{}, fmt.Errorf("failed to attach anonymous relay sender: %w", err)
 		}
 		return sender{}, fmt.Errorf("failed to attach to address %s: %w", target, err)
 	}
 	s := sender{link: link, generation: generation}
-	p.senders[target] = s
+	pool.links = append(pool.links, s)
 	return s, nil
 }
 
@@ -169,8 +200,20 @@ func (p *publisher) drop(target string, s sender, err error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if current, ok := p.senders[target]; ok && current.link == s.link {
-		delete(p.senders, target)
+	pool := p.senders[target]
+	if pool == nil || pool.generation != s.generation {
+		return
+	}
+	for i, current := range pool.links {
+		if current.link == s.link {
+			pool.links = append(pool.links[:i], pool.links[i+1:]...)
+			if len(pool.links) == 0 {
+				delete(p.senders, target)
+			} else if pool.next >= len(pool.links) {
+				pool.next = 0
+			}
+			return
+		}
 	}
 }
 

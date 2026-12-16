@@ -3623,7 +3623,7 @@
           "type": "bool",
           "required": "No",
           "default": "false",
-          "description": "Send every message on one anonymous sender link"
+          "description": "Send every message through anonymous relay sender links"
         }
       ],
       "kafka": [
@@ -3883,7 +3883,7 @@
             "type": "bool",
             "required": "No",
             "default": "false",
-            "description": "Send every message on one anonymous sender link"
+            "description": "Send every message through anonymous relay sender links"
           }
         ]
       },
@@ -4219,7 +4219,7 @@
             },
             "anonymous_relay": {
               "type": "boolean",
-              "description": "Send every message on one anonymous sender link.",
+              "description": "Send every message through anonymous relay sender links.",
               "default": false
             }
           },

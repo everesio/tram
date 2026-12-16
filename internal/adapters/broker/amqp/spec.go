@@ -28,7 +28,7 @@ type PublisherSpec struct {
 
 	// Largest message sent; a larger one rejects the event.
 	MaxMessageBytes int `json:"max_message_bytes,omitempty" validate:"omitempty,min=1" default:"only the limit the broker announces per address"`
-	// Send every message on one anonymous sender link.
+	// Send every message through anonymous relay sender links.
 	AnonymousRelay bool `json:"anonymous_relay,omitempty" default:"false"`
 }
 

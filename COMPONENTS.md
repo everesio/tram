@@ -1771,7 +1771,7 @@ Sends OTLP data to a message broker chosen by `driver` (driver options under `na
 | `password` | string | With `username` | - | Password for SASL PLAIN, together with `username`. In a `Line` resource, take it from a secret with `valueFrom.secretKeyRef` |
 | `insecure_skip_verify` | bool | No | `false` | Skip the verification of the broker's certificate with `amqps`, for tests only |
 | `max_message_bytes` | int | No | `only the limit the broker announces per address` | Largest message sent; a larger one rejects the event |
-| `anonymous_relay` | bool | No | `false` | Send every message on one anonymous sender link |
+| `anonymous_relay` | bool | No | `false` | Send every message through anonymous relay sender links |
 
 **Options of the `kafka` driver:**
 

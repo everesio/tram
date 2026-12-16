@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ func TestAnonymousRelayRoutesToMultipleDestinations(t *testing.T) {
 	discard := slog.New(slog.DiscardHandler)
 	pub, err := d.NewPublisher(
 		map[string]any{"url": b.URL, "anonymous_relay": true},
-		broker.PublisherConfig{Name: "relay-multi", MaxPending: 8},
+		broker.PublisherConfig{Name: "relay-multi", MaxPending: 16},
 		discard,
 	)
 	require.NoError(t, err)
@@ -110,24 +111,123 @@ func TestAnonymousRelayRoutesToMultipleDestinations(t *testing.T) {
 		subs[addr] = sub
 	}
 
-	acks := make([]broker.Ack, 0, len(addresses))
+	type result struct {
+		ack broker.Ack
+		err error
+	}
+	const messagesPerAddress = 8
+	totalMessages := len(addresses) * messagesPerAddress
+	results := make(chan result, totalMessages)
+	wantMessages := make(map[string]map[string]struct{}, len(addresses))
+	var publishers sync.WaitGroup
 	for _, addr := range addresses {
-		ack, pubErr := pub.Publish(t.Context(), broker.Message{Destination: addr, Body: []byte("for-" + addr)})
-		require.NoError(t, pubErr)
-		acks = append(acks, ack)
+		wantMessages[addr] = make(map[string]struct{}, messagesPerAddress)
+		for i := range messagesPerAddress {
+			wantMessages[addr][fmt.Sprintf("for-%s-%d", addr, i)] = struct{}{}
+			publishers.Go(func() {
+				body := fmt.Sprintf("for-%s-%d", addr, i)
+				ack, publishErr := pub.Publish(t.Context(), broker.Message{Destination: addr, Body: []byte(body)})
+				results <- result{ack: ack, err: publishErr}
+			})
+		}
+	}
+	publishers.Wait()
+	close(results)
+	acks := make([]broker.Ack, 0, totalMessages)
+	for result := range results {
+		require.NoError(t, result.err)
+		acks = append(acks, result.ack)
 	}
 	for _, ack := range acks {
 		require.NoError(t, ack.Wait(t.Context()))
 	}
 
 	for _, addr := range addresses {
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		delivery, nextErr := subs[addr].Next(ctx)
-		cancel()
+		for range messagesPerAddress {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			delivery, nextErr := subs[addr].Next(ctx)
+			cancel()
+			require.NoError(t, nextErr)
+			body := string(delivery.Body())
+			assert.Contains(t, wantMessages[addr], body)
+			delete(wantMessages[addr], body)
+			require.NoError(t, delivery.Ack())
+		}
+		assert.Empty(t, wantMessages[addr])
+	}
+}
+
+func TestAnonymousRelayStress(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("skipping AMQP stress test in short mode")
+	}
+
+	b := amqptest.Start(t)
+	const (
+		address        = "relay.stress"
+		messageCount   = 512
+		maxPending     = 64
+		receiveTimeout = 30 * time.Second
+	)
+	b.CreateQueue(t, address)
+
+	d := newDriver()
+	discard := slog.New(slog.DiscardHandler)
+	pub, err := d.NewPublisher(
+		map[string]any{"url": b.URL, "anonymous_relay": true},
+		broker.PublisherConfig{Name: "relay-stress", MaxPending: maxPending},
+		discard,
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pub.Close() })
+
+	sub, err := d.NewSubscriber(
+		map[string]any{"url": b.URL, "address": address},
+		broker.SubscriberConfig{Name: "relay-stress-sub", Capacity: maxPending},
+		discard,
+	)
+	require.NoError(t, err)
+	require.NoError(t, sub.Open(t.Context()))
+	t.Cleanup(func() { _ = sub.Close() })
+
+	type result struct {
+		ack broker.Ack
+		err error
+	}
+	results := make(chan result, messageCount)
+	wantMessages := make(map[string]struct{}, messageCount)
+	var publishers sync.WaitGroup
+	for i := range messageCount {
+		body := fmt.Sprintf("stress-%d", i)
+		wantMessages[body] = struct{}{}
+		publishers.Go(func() {
+			ack, publishErr := pub.Publish(t.Context(), broker.Message{Destination: address, Body: []byte(body)})
+			results <- result{ack: ack, err: publishErr}
+		})
+	}
+	publishers.Wait()
+	close(results)
+	acks := make([]broker.Ack, 0, messageCount)
+	for result := range results {
+		require.NoError(t, result.err)
+		acks = append(acks, result.ack)
+	}
+	for _, ack := range acks {
+		require.NoError(t, ack.Wait(t.Context()))
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), receiveTimeout)
+	defer cancel()
+	for range messageCount {
+		delivery, nextErr := sub.Next(ctx)
 		require.NoError(t, nextErr)
-		assert.Equal(t, "for-"+addr, string(delivery.Body()))
+		body := string(delivery.Body())
+		assert.Contains(t, wantMessages, body)
+		delete(wantMessages, body)
 		require.NoError(t, delivery.Ack())
 	}
+	assert.Empty(t, wantMessages)
 }
 
 func TestOptionsAreValidated(t *testing.T) {
