@@ -72,10 +72,18 @@ func TestStoreMetrics(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, putDuration.DataPoints, 1)
 	require.Equal(t, uint64(1), putDuration.DataPoints[0].Count)
+	require.Equal(t, []float64{
+		0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1,
+		0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60,
+	}, putDuration.DataPoints[0].Bounds)
 	getDuration, ok := metrics["tram.sink.object_storage.get.duration"].(metricdata.Histogram[float64])
 	require.True(t, ok)
 	require.Len(t, getDuration.DataPoints, 1)
 	require.Equal(t, uint64(1), getDuration.DataPoints[0].Count)
+	require.Equal(t, []float64{
+		0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1,
+		0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60,
+	}, getDuration.DataPoints[0].Bounds)
 
 	putBytes, ok := metrics["tram.sink.object_storage.put.bytes"].(metricdata.Histogram[int64])
 	require.True(t, ok)
