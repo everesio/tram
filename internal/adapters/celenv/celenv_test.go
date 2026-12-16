@@ -58,6 +58,13 @@ func TestFunctions(t *testing.T) {
 		{name: "get_attr string", expression: "record.attributes.get_attr('service')", want: "Checkout-EU"},
 		{name: "get_attr missing is empty", expression: "record.attributes.get_attr('nope')", want: ""},
 		{name: "get_attr non-string is empty", expression: "record.attributes.get_attr('replicas')", want: ""},
+		{name: "identifier valid", expression: "is_identifier('A_09-z')", want: true},
+		{name: "identifier empty", expression: "is_identifier('')", want: false},
+		{name: "identifier rejects punctuation", expression: "is_identifier('name.value')", want: false},
+		{name: "identifier rejects non-ASCII", expression: "is_identifier('café')", want: false},
+		{name: "uuid valid", expression: "is_uuid('01234567-89ab-cdef-0123-456789abcdef')", want: true},
+		{name: "uuid rejects uppercase", expression: "is_uuid('01234567-89AB-cdef-0123-456789abcdef')", want: false},
+		{name: "uuid rejects malformed", expression: "is_uuid('01234567-89ab-cdef-0123-456789abcde')", want: false},
 		{
 			name:       "string functions",
 			expression: "attr(record.attributes, 'service').lowerAscii().split('-')[0]",
