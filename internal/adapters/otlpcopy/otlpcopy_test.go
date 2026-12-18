@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-package transform_test
+package otlpcopy_test
 
 import (
 	"testing"
@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/go-tram/tram/internal/adapters/stage/transform"
+	"github.com/go-tram/tram/internal/adapters/otlpcopy"
 )
 
 // fill sets every field of m, the first field of each oneof, to a value
@@ -85,8 +85,14 @@ func filled[M proto.Message](m M) M {
 	return m
 }
 
+// attrsOf returns the attributes of m, so a copy can be given the same.
+func attrsOf(m proto.Message) []*commonpb.KeyValue {
+	type withAttrs interface{ GetAttributes() []*commonpb.KeyValue }
+	return m.(withAttrs).GetAttributes()
+}
+
 // TestCopiesKeepEveryField fails when OTLP gains a field the copies miss,
-// e.g. after updating go.opentelemetry.io/proto/otlp; add it to copy.go.
+// e.g. after updating go.opentelemetry.io/proto/otlp; add it to otlpcopy.go.
 func TestCopiesKeepEveryField(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -94,30 +100,31 @@ func TestCopiesKeepEveryField(t *testing.T) {
 		in   proto.Message
 		copy func(proto.Message) proto.Message
 	}{
-		{"Resource", filled(&resourcepb.Resource{}),
-			func(m proto.Message) proto.Message { return transform.CopyResource(m.(*resourcepb.Resource)) }},
-		{"InstrumentationScope", filled(&commonpb.InstrumentationScope{}),
-			func(m proto.Message) proto.Message { return transform.CopyScope(m.(*commonpb.InstrumentationScope)) }},
-		{"LogRecord", filled(&logspb.LogRecord{}),
-			func(m proto.Message) proto.Message { return transform.CopyLogRecord(m.(*logspb.LogRecord)) }},
-		{"Span", filled(&tracepb.Span{}),
-			func(m proto.Message) proto.Message { return transform.CopySpan(m.(*tracepb.Span)) }},
-		{"NumberDataPoint", filled(&metricspb.NumberDataPoint{}),
-			func(m proto.Message) proto.Message {
-				return transform.CopyNumberDataPoint(m.(*metricspb.NumberDataPoint))
-			}},
-		{"HistogramDataPoint", filled(&metricspb.HistogramDataPoint{}),
-			func(m proto.Message) proto.Message {
-				return transform.CopyHistogramDataPoint(m.(*metricspb.HistogramDataPoint))
-			}},
+		{"Resource", filled(&resourcepb.Resource{}), func(m proto.Message) proto.Message {
+			return otlpcopy.Resource(m.(*resourcepb.Resource), attrsOf(m))
+		}},
+		{"InstrumentationScope", filled(&commonpb.InstrumentationScope{}), func(m proto.Message) proto.Message {
+			return otlpcopy.Scope(m.(*commonpb.InstrumentationScope), attrsOf(m))
+		}},
+		{"LogRecord", filled(&logspb.LogRecord{}), func(m proto.Message) proto.Message {
+			return otlpcopy.LogRecord(m.(*logspb.LogRecord), attrsOf(m))
+		}},
+		{"Span", filled(&tracepb.Span{}), func(m proto.Message) proto.Message {
+			return otlpcopy.Span(m.(*tracepb.Span), attrsOf(m))
+		}},
+		{"NumberDataPoint", filled(&metricspb.NumberDataPoint{}), func(m proto.Message) proto.Message {
+			return otlpcopy.NumberDataPoint(m.(*metricspb.NumberDataPoint), attrsOf(m))
+		}},
+		{"HistogramDataPoint", filled(&metricspb.HistogramDataPoint{}), func(m proto.Message) proto.Message {
+			return otlpcopy.HistogramDataPoint(m.(*metricspb.HistogramDataPoint), attrsOf(m))
+		}},
 		{"ExponentialHistogramDataPoint", filled(&metricspb.ExponentialHistogramDataPoint{}),
 			func(m proto.Message) proto.Message {
-				return transform.CopyExponentialHistogramDataPoint(m.(*metricspb.ExponentialHistogramDataPoint))
+				return otlpcopy.ExponentialHistogramDataPoint(m.(*metricspb.ExponentialHistogramDataPoint), attrsOf(m))
 			}},
-		{"SummaryDataPoint", filled(&metricspb.SummaryDataPoint{}),
-			func(m proto.Message) proto.Message {
-				return transform.CopySummaryDataPoint(m.(*metricspb.SummaryDataPoint))
-			}},
+		{"SummaryDataPoint", filled(&metricspb.SummaryDataPoint{}), func(m proto.Message) proto.Message {
+			return otlpcopy.SummaryDataPoint(m.(*metricspb.SummaryDataPoint), attrsOf(m))
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,9 +133,12 @@ func TestCopiesKeepEveryField(t *testing.T) {
 		})
 	}
 
-	// Metrics are copied without their data, which the stage rebuilds.
+	// Metrics are copied without their data, which the caller sets.
 	m := filled(&metricspb.Metric{})
-	c := transform.CopyMetric(m)
+	c := otlpcopy.MetricWithoutData(m)
 	c.Data = m.GetData()
 	assert.True(t, proto.Equal(m, c), "Metric: a field is not copied")
+
+	assert.Nil(t, otlpcopy.Resource(nil, nil))
+	assert.Nil(t, otlpcopy.Scope(nil, nil))
 }
