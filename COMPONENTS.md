@@ -846,7 +846,7 @@ Several fields and signals, with a target of its own:
   "spec": {
     "driver": "local",
     "local": { "key": "<base64-encoded 32-byte key>" },
-    "target": "stackit.encrypted.data",
+    "target": "encrypted.data",
     "fields": {
       "logs": ["body", "attributes[\"user.email\"]", "attributes[\"client.ip\"]"],
       "traces": ["attributes[\"db.statement\"]"]
@@ -861,8 +861,8 @@ A log record before and after the stage:
 # before                                    # after
 body: "login failed for j.doe@…"            # no body
 attributes:                                 attributes:
-  stackit.resource.id: 5e92460a-…             stackit.resource.id: 5e92460a-…
-  user.email: j.doe@…                         stackit.encrypted.data: "eyJhbGciOiJBMjU2S1ci….….….…"   # JWE
+  tenant.id: 5e92460a-…                       tenant.id: 5e92460a-…
+  user.email: j.doe@…                         encrypted.data: "eyJhbGciOiJBMjU2S1ci….….….…"   # JWE
   client.ip: 203.0.113.…
 ```
 
@@ -879,7 +879,7 @@ spec:
         local:
           key:
             secretKeyRef: { name: tram-encryption-key, key: key }
-        target: stackit.encrypted.data
+        target: encrypted.data
         fields:
           logs: ['body', 'attributes["user.email"]']
 ```
@@ -1053,7 +1053,7 @@ Reverses the [Encryption Stage](#encryption-stage): decrypts the `target` attrib
   "spec": {
     "driver": "local",
     "local": { "key": "<base64-encoded 32-byte key>" },
-    "target": "stackit.encrypted.data"
+    "target": "encrypted.data"
   }
 }
 ```
@@ -1071,7 +1071,7 @@ spec:
         local:
           key:
             secretKeyRef: { name: tram-encryption-key, key: key }
-        target: stackit.encrypted.data
+        target: encrypted.data
 ```
 
 With the `stackit-kms` driver, the stage unwraps the data key of each entry via the KMS (once per data key) and decrypts locally. Point it at the KMS key that encrypted the entries — they may well come from a different line:
@@ -1470,8 +1470,8 @@ type: sequence
 from: otlp
 spec:
   key:
-    logs: "record.attributes.get_attr('stackit.resource.id') + '/' + record.attributes.get_attr('stackit.log.type')"
-    metrics: "datapoint.attributes.get_attr('stackit.resource.id')"
+    logs: "record.attributes.get_attr('tenant.id') + '/' + record.attributes.get_attr('log.type')"
+    metrics: "datapoint.attributes.get_attr('tenant.id')"
 ```
 
 Put into the key everything that later splits the records of a key over different destinations, like the log type above: a check that sees only the audit logs of a tenant would otherwise report the numbers of its service logs as lost.
@@ -1552,7 +1552,7 @@ from: nats
 spec:
   gap_timeout: 5m
   key:
-    logs: "record.attributes.get_attr('stackit.resource.id')"
+    logs: "record.attributes.get_attr('tenant.id')"
 ```
 
 **Outcomes:** every number is counted in `tram_stage_sequence_check_numbers_total` with one of these as `outcome`:
@@ -1814,7 +1814,7 @@ Measured on 13th Gen Intel(R) Core(TM) i7-13700K, commit `2ff1331`, 2026-12-12; 
 
 ### Object Storage Sink
 
-Writes OTLP signal groups as objects to the storage chosen by `driver` (driver options under `s3:`). The `s3` driver writes to an existing bucket in AWS S3 or S3-compatible storage such as MinIO, SeaweedFS, Ceph or STACKIT. Each configured signal uses a CEL expression to resolve a key prefix per log record, metric data point or span. Entries from one event with the same signal and prefix become one object. Signals without an expression are skipped.
+Writes OTLP signal groups as objects to the storage chosen by `driver` (driver options under `s3:`). The `s3` driver writes to an existing bucket in AWS S3 or S3-compatible storage such as MinIO, SeaweedFS or Ceph. Each configured signal uses a CEL expression to resolve a key prefix per log record, metric data point or span. Entries from one event with the same signal and prefix become one object. Signals without an expression are skipped.
 
 **Type:** `object_storage`
 
