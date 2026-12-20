@@ -34,6 +34,10 @@ type Spec struct {
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +kubebuilder:validation:Type=object
 	Spec *runtime.RawExtension `json:"spec,omitempty"`
+	// Metrics turns groups of the component's own metrics on or off, by the
+	// group's name; groups left out keep the component's default.
+	// +optional
+	Metrics map[string]bool `json:"metrics,omitempty"`
 }
 
 type ReceiverSpec struct {
@@ -45,6 +49,10 @@ type ReceiverSpec struct {
 	// +kubebuilder:validation:Type=object
 	Spec *runtime.RawExtension `json:"spec,omitempty"`
 	From string                `json:"from"`
+	// Metrics turns groups of the component's own metrics on or off, by the
+	// group's name; groups left out keep the component's default.
+	// +optional
+	Metrics map[string]bool `json:"metrics,omitempty"`
 }
 
 // DepotReference refers to a Depot in the namespace of the Line.
@@ -67,8 +75,9 @@ type LineSpec struct {
 	Source Spec           `json:"source"`
 	Stages []ReceiverSpec `json:"stages,omitempty"`
 	Sinks  []ReceiverSpec `json:"sinks"`
-	// Metrics chooses the metrics the line records; unset fields keep their
-	// defaults.
+	// Metrics chooses the node metrics the line records, what the core
+	// measures around every node; unset fields keep their defaults. The
+	// metrics of a component are chosen at the component.
 	// +optional
 	Metrics *MetricsSpec `json:"metrics,omitempty"`
 
@@ -90,14 +99,19 @@ type MetricsSpec struct {
 	// RequestSize covers tram.source.request.size. Defaults to true.
 	// +optional
 	RequestSize *bool `json:"request_size,omitempty"`
-	// Lookups covers the lookup outcomes and values of value map stages,
-	// counted per record. Defaults to false.
+	// Bytes covers tram.node.bytes, the size of the OTLP data a node
+	// received. Sinks default to true, sources and stages to false.
 	// +optional
-	Lookups *bool `json:"lookups,omitempty"`
-	// Tables covers the state of the tables of value map stages. Defaults to
-	// true.
+	Bytes *NodeMetricsSpec `json:"bytes,omitempty"`
+	// Labels are added to every metric of the line, e.g. the tenant it
+	// belongs to. Names are letters, digits and underscores, do
+	// not start with a digit or __, and are not one of TRAM's own labels.
 	// +optional
-	Tables *bool `json:"tables,omitempty"`
+	// +kubebuilder:validation:MaxProperties=16
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.matches('^[a-zA-Z_][a-zA-Z0-9_]*$') && !k.startsWith('__'))",message="label names are letters, digits and underscores, and do not start with a digit or __"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['line', 'node', 'kind', 'signal', 'outcome', 'encoding', 'body', 'op']))",message="line, node, kind, signal, outcome, encoding, body and op are set by TRAM"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, self[k].size() <= 256)",message="label values are at most 256 characters"
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // NodeMetricsSpec enables a metric per kind of node.

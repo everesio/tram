@@ -27,7 +27,9 @@ func TestLineFileMapsMetrics(t *testing.T) {
 		"metrics": {
 			"records": {"stages": true},
 			"duration": {"source": false},
-			"request_size": false
+			"request_size": false,
+			"bytes": {"source": true},
+			"labels": {"router_id": "r1"}
 		}
 	}}`), &line))
 
@@ -35,6 +37,8 @@ func TestLineFileMapsMetrics(t *testing.T) {
 		Records:     domain.NodeMetrics{Stages: new(true)},
 		Duration:    domain.NodeMetrics{Source: new(false)},
 		RequestSize: new(false),
+		Bytes:       domain.NodeMetrics{Source: new(true)},
+		Labels:      map[string]string{"router_id": "r1"},
 	}
 	assert.Equal(t, want, line.AsDomain().Metrics)
 	assert.Equal(t, line.Line.Metrics, configsync.LineFromDomain(*line.AsDomain()).Line.Metrics,
@@ -76,4 +80,20 @@ func TestLineFileMapsSuspended(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.NotContains(t, string(written), "suspended", "a running line writes no suspended field")
+}
+
+func TestLineFileMapsComponentMetrics(t *testing.T) {
+	t.Parallel()
+
+	var line configsync.Line
+	require.NoError(t, json.Unmarshal([]byte(`{"line": {
+		"name": "s",
+		"source": {"name": "in", "type": "otlp"},
+		"stages": [{"name": "check", "type": "sequence_check", "from": "in", "metrics": {"waiting": false}}],
+		"sinks": [{"name": "out", "type": "nats", "from": "check"}]
+	}}`), &line))
+
+	assert.Equal(t, domain.ComponentMetrics{"waiting": false}, line.AsDomain().Stages[0].Metrics)
+	assert.Equal(t, line.Line.Stages, configsync.LineFromDomain(*line.AsDomain()).Line.Stages,
+		"writing the line back keeps the metrics of its stages")
 }

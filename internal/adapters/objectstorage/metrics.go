@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/go-tram/tram/internal/core/domain"
 	"github.com/go-tram/tram/internal/metrics"
 )
 
@@ -57,12 +58,34 @@ func ClaimCheckNames() MetricNames {
 	}
 }
 
-// WithMetrics wraps store with operation metrics carrying its line and node
-// identity. The use label distinguishes direct object storage from claim check.
-func WithMetrics(store Store, provider metric.MeterProvider, line, node string, names MetricNames) Store {
-	// The returned store retains ownership: on setup failure it is returned unchanged, and on success it is retained by the metrics wrapper.
-	//noinspection GoResourceLeak
-	m, ok := newMetricsStore(store, provider, line, node, names)
+// The groups of the object storage metrics of a component.
+const (
+	// GroupOperations are the puts and gets by outcome.
+	GroupOperations = "operations"
+	// GroupDurations are the times puts and gets took.
+	GroupDurations = "durations"
+	// GroupSizes are the bytes put and read.
+	GroupSizes = "sizes"
+)
+
+// MetricGroups are the groups of the object storage metrics of a component
+// that keeps objects or claim checks in object storage, all off by default:
+// the histograms add a series per bucket.
+func MetricGroups() domain.MetricGroups {
+	return domain.MetricGroups{GroupOperations: false, GroupDurations: false, GroupSizes: false}
+}
+
+// NewGroups returns the meters of the object storage metrics of a component,
+// as set by set.
+func NewGroups(provider metric.MeterProvider, set domain.ComponentMetrics) metrics.Groups {
+	return metrics.NewGroups(provider, metricsMeterName, MetricGroups(), set)
+}
+
+// WithMetrics wraps store with the metrics of groups that are on, labelled
+// with the line and the node. The use label distinguishes direct object
+// storage from a claim check. With every group off, store is returned as is.
+func WithMetrics(store Store, groups metrics.Groups, line domain.LineContext, node string, names MetricNames) Store {
+	m, ok := newMetricsStore(store, groups, line, node, names)
 	if !ok {
 		return store
 	}
@@ -70,10 +93,10 @@ func WithMetrics(store Store, provider metric.MeterProvider, line, node string, 
 }
 
 // WithReaderMetrics wraps a readable store and preserves its Reader interface.
-func WithReaderMetrics(store Reader, provider metric.MeterProvider, line, node string, names MetricNames) Reader {
-	// The returned store retains ownership: on setup failure it is returned unchanged, and on success it is retained by the metrics wrapper.
-	//noinspection GoResourceLeak
-	m, ok := newMetricsStore(store, provider, line, node, names)
+func WithReaderMetrics(
+	store Reader, groups metrics.Groups, line domain.LineContext, node string, names MetricNames,
+) Reader {
+	m, ok := newMetricsStore(store, groups, line, node, names)
 	if !ok {
 		return store
 	}
@@ -82,20 +105,25 @@ func WithReaderMetrics(store Reader, provider metric.MeterProvider, line, node s
 
 func newMetricsStore(
 	store Store,
-	provider metric.MeterProvider,
-	line, node string,
+	groups metrics.Groups,
+	line domain.LineContext,
+	node string,
 	names MetricNames,
 ) (*metricsStore, bool) {
-	if store == nil || provider == nil {
+	if store == nil {
 		return nil, false
 	}
-	meter := provider.Meter(metricsMeterName)
+	if !groups.Enabled(GroupOperations) && !groups.Enabled(GroupDurations) && !groups.Enabled(GroupSizes) {
+		return nil, false
+	}
+	meter := groups.Meter(GroupOperations)
 	puts, errPut := meter.Int64Counter(metrics.Name(names.PutKind, names.Component, "puts"),
 		metric.WithUnit("{operation}"), metric.WithDescription("Object storage put operations"))
 
 	gets, errGet := meter.Int64Counter(metrics.Name(names.GetKind, names.Component, "gets"),
 		metric.WithUnit("{operation}"), metric.WithDescription("Object storage get operations"))
 
+	meter = groups.Meter(GroupDurations)
 	putDuration, errPutDuration := meter.Float64Histogram(
 		metrics.Name(names.PutKind, names.Component, "put", "duration"),
 		metric.WithUnit("s"),
@@ -108,6 +136,7 @@ func newMetricsStore(
 		metric.WithDescription("Time spent retrieving an object"),
 		metric.WithExplicitBucketBoundaries(durationBucketBoundaries()...),
 	)
+	meter = groups.Meter(GroupSizes)
 	putBytes, errPutBytes := meter.Int64Histogram(metrics.Name(names.PutKind, names.Component, "put", "bytes"),
 		metric.WithUnit("By"), metric.WithDescription("Bytes submitted when putting an object"))
 
@@ -117,11 +146,6 @@ func newMetricsStore(
 	if errors.Join(errPut, errGet, errPutDuration, errGetDuration, errPutBytes, errGetBytes) != nil {
 		return nil, false
 	}
-	labels := []attribute.KeyValue{
-		attribute.String(metrics.LabelLine, line),
-		attribute.String(metrics.LabelNode, node),
-		attribute.String(metrics.LabelUse, names.Use),
-	}
 	return &metricsStore{
 		Store:       store,
 		puts:        puts,
@@ -130,7 +154,7 @@ func newMetricsStore(
 		getDuration: getDuration,
 		putBytes:    putBytes,
 		getBytes:    getBytes,
-		attributes:  attribute.NewSet(labels...),
+		attributes:  attribute.NewSet(metrics.NodeLabels(line, node, attribute.String(metrics.LabelUse, names.Use))...),
 	}, true
 }
 
@@ -178,7 +202,7 @@ func (s *metricsStore) withOutcome(value string) attribute.Set {
 func outcome(err error) string {
 	switch {
 	case err == nil:
-		return "success"
+		return "ok"
 	case errors.Is(err, ErrNotFound):
 		return "not_found"
 	case errors.Is(err, ErrRejected):

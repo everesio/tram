@@ -22,6 +22,20 @@ import (
 // Prometheus format like the core's metrics.
 const meterName = "github.com/go-tram/tram/internal/adapters/stage/valuemap"
 
+// The groups of the stage's own metrics.
+const (
+	// GroupLookups are the lookup outcomes and values, counted per record.
+	GroupLookups = "lookups"
+	// GroupTables are the state of the table: size, staleness, connection
+	// and updates.
+	GroupTables = "tables"
+)
+
+// MetricGroups are the groups of the stage's own metrics, all off by default.
+func MetricGroups() domain.MetricGroups {
+	return domain.MetricGroups{GroupLookups: false, GroupTables: false}
+}
+
 // Outcomes of a lookup, in the order of their counters. A miss is a defined
 // state, not an error: the record receives the default value.
 const (
@@ -60,7 +74,7 @@ type lookupMetrics struct {
 	options [signalCount][]metric.AddOption
 }
 
-func newLookupMetrics(line, node string, meter metric.Meter) lookupMetrics {
+func newLookupMetrics(line domain.LineContext, node string, meter metric.Meter) lookupMetrics {
 	names := [outcomeCount + 1]string{"mapped", "lookup_missing_attr", "lookup_no_entry", "values"}
 	descriptions := [outcomeCount + 1]string{
 		"Records whose source value the table maps, which received the mapped values",
@@ -81,11 +95,9 @@ func newLookupMetrics(line, node string, meter metric.Meter) lookupMetrics {
 		m.counters[i] = counter
 	}
 	for signal, sig := range [signalCount]domain.Signal{domain.SignalLogs, domain.SignalMetrics, domain.SignalTraces} {
-		m.options[signal] = []metric.AddOption{metric.WithAttributeSet(attribute.NewSet(
-			attribute.String(metrics.LabelLine, line),
-			attribute.String(metrics.LabelNode, node),
-			attribute.String(metrics.LabelSignal, string(sig)),
-		))}
+		m.options[signal] = []metric.AddOption{
+			metrics.WithNode(line, node, attribute.String(metrics.LabelSignal, string(sig))),
+		}
 	}
 	return m
 }
@@ -113,7 +125,7 @@ func (m lookupMetrics) add(ctx context.Context, counter, signal int, n int64) {
 // registerTableMetrics reports the state of t, enabled by the line's
 // metrics.tables, until the returned registration is unregistered. It returns
 // nil when the instruments cannot be created.
-func registerTableMetrics(line, node string, meter metric.Meter, t table.Table) metric.Registration {
+func registerTableMetrics(line domain.LineContext, node string, meter metric.Meter, t table.Table) metric.Registration {
 	keys, errKeys := meter.Int64ObservableGauge(metrics.Name("stage", Type, "table", "keys"),
 		metric.WithUnit("{key}"), metric.WithDescription("Keys the local copy of the table holds"))
 	values, errValues := meter.Int64ObservableGauge(metrics.Name("stage", Type, "table", "values"),
@@ -137,13 +149,9 @@ func registerTableMetrics(line, node string, meter metric.Meter, t table.Table) 
 		}
 	}
 
-	labels := []attribute.KeyValue{
-		attribute.String(metrics.LabelLine, line),
-		attribute.String(metrics.LabelNode, node),
-	}
-	common := metric.WithAttributeSet(attribute.NewSet(labels...))
+	common := metrics.WithNode(line, node)
 	opOption := func(op string) metric.ObserveOption {
-		return metric.WithAttributeSet(attribute.NewSet(append(labels, attribute.String(metrics.LabelOp, op))...))
+		return metrics.WithNode(line, node, attribute.String(metrics.LabelOp, op))
 	}
 	puts, deletes, resyncs := opOption("put"), opOption("delete"), opOption("resync")
 

@@ -167,6 +167,8 @@ func TestToDomainMapsMetrics(t *testing.T) {
 		Records:     &tramv1.NodeMetricsSpec{Stages: new(true)},
 		Duration:    &tramv1.NodeMetricsSpec{Source: new(false), Sinks: new(true)},
 		RequestSize: new(false),
+		Bytes:       &tramv1.NodeMetricsSpec{Source: new(true)},
+		Labels:      map[string]string{"router_id": "r1"},
 	}
 
 	spec, err := controller.ToDomain(defaultLine, *line)
@@ -176,7 +178,20 @@ func TestToDomainMapsMetrics(t *testing.T) {
 		Records:     domain.NodeMetrics{Stages: new(true)},
 		Duration:    domain.NodeMetrics{Source: new(false), Sinks: new(true)},
 		RequestSize: new(false),
+		Bytes:       domain.NodeMetrics{Source: new(true)},
+		Labels:      map[string]string{"router_id": "r1"},
 	}, spec.Metrics)
+}
+
+func TestToDomainMapsComponentMetrics(t *testing.T) {
+	t.Parallel()
+
+	line := newLine("default")
+	line.Spec.Sinks[0].Metrics = map[string]bool{"operations": true}
+
+	spec, err := controller.ToDomain(defaultLine, *line)
+	require.NoError(t, err)
+	assert.Equal(t, domain.ComponentMetrics{"operations": true}, spec.Sinks[0].Metrics)
 }
 
 func TestReconcileRunsOnlyLinesThatReferToTheDepot(t *testing.T) {

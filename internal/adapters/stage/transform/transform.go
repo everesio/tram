@@ -14,7 +14,6 @@ package transform
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -40,6 +39,9 @@ import (
 const (
 	Type      = "transform"
 	meterName = "github.com/go-tram/tram/internal/adapters/stage/transform"
+
+	// GroupFailures are the statements that failed.
+	GroupFailures = "failures"
 
 	// OnErrorSkip skips a failed statement and keeps the entry; the default.
 	OnErrorSkip = "skip"
@@ -83,7 +85,7 @@ func New(
 	validator *validator.Validate,
 	logger *slog.Logger,
 	provider metric.MeterProvider,
-	line string,
+	line domain.LineContext,
 ) (*Transform, error) {
 	return newTransform(stage, validator, logger, provider, line, drivers.Factory{})
 }
@@ -93,7 +95,7 @@ func newTransform(
 	validator *validator.Validate,
 	logger *slog.Logger,
 	provider metric.MeterProvider,
-	line string,
+	line domain.LineContext,
 	driverFactory driver.Factory[st.Driver],
 ) (*Transform, error) {
 	generic, opts, drv, err := driver.Split(stage.Spec, driverFactory)
@@ -114,8 +116,14 @@ func newTransform(
 		action:  action(b.Spec().OnError),
 		logger:  logger.With(slog.String("stage", stage.Name)),
 	}
-	t.failures, t.failureOptions = newFailureMetric(provider, line, stage.Name)
+	groups := metrics.NewGroups(provider, meterName, MetricGroups(), stage.Metrics)
+	t.failures, t.failureOptions = newFailureMetric(groups.Meter(GroupFailures), line, stage.Name)
 	return t, nil
+}
+
+// MetricGroups are the groups of the stage's own metrics, all off by default.
+func MetricGroups() domain.MetricGroups {
+	return domain.MetricGroups{GroupFailures: false}
 }
 
 func action(onError string) st.Action {
@@ -130,10 +138,10 @@ func action(onError string) st.Action {
 }
 
 func newFailureMetric(
-	provider metric.MeterProvider,
-	line, node string,
+	meter metric.Meter,
+	line domain.LineContext, node string,
 ) (metric.Int64Counter, map[domain.Signal][]metric.AddOption) {
-	counter, err := provider.Meter(meterName).Int64Counter(
+	counter, err := meter.Int64Counter(
 		metrics.Name("stage", Type, "failed"),
 		metric.WithUnit("{statement}"),
 		metric.WithDescription("Statements that failed on a resource, scope or entry, whatever on_error then did"),
@@ -145,11 +153,9 @@ func newFailureMetric(
 		domain.SignalLogs: nil, domain.SignalMetrics: nil, domain.SignalTraces: nil,
 	}
 	for _, signal := range []domain.Signal{domain.SignalLogs, domain.SignalMetrics, domain.SignalTraces} {
-		options[signal] = []metric.AddOption{metric.WithAttributeSet(attribute.NewSet(
-			attribute.String(metrics.LabelLine, line),
-			attribute.String(metrics.LabelNode, node),
-			attribute.String(metrics.LabelSignal, string(signal)),
-		))}
+		options[signal] = []metric.AddOption{
+			metrics.WithNode(line, node, attribute.String(metrics.LabelSignal, string(signal))),
+		}
 	}
 	return counter, options
 }
@@ -179,7 +185,7 @@ func (t *Transform) Notify(ctx context.Context, event *domain.Event) error {
 	t.recordFailures(ctx, run)
 
 	if run.rejected != nil {
-		return fmt.Errorf("%w: %w", domain.ErrEventRejected, run.rejected.err)
+		return domain.Reject(run.rejected.err)
 	}
 	if out.RecordCount() == 0 && event.RecordCount() > 0 {
 		return nil

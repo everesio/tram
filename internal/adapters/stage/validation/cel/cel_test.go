@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/go-tram/tram/internal/adapters/celenv"
 	"github.com/go-tram/tram/internal/adapters/stage/validation"
 	"github.com/go-tram/tram/internal/adapters/stage/validation/cel"
 	"github.com/go-tram/tram/internal/core/domain"
@@ -417,6 +418,71 @@ func TestCELValidator(t *testing.T) {
 	}
 }
 
+func TestCELValidatorFormatFunctionsInLogAndMetricExpressions(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		signal     string
+		expression string
+		event      domain.Event
+	}{
+		{
+			name:       "logs",
+			signal:     "logs",
+			expression: "logs.resource_logs.all(r, r.scope_logs.all(s, s.log_records.all(record, record.attributes.exists(a, a.key == 'log.type' && is_identifier(a.value.string_value)) && record.attributes.exists(a, a.key == 'tenant.id' && is_uuid(a.value.string_value)))))",
+			event:      validLogEvent(),
+		},
+		{
+			name:       "metrics",
+			signal:     "metrics",
+			expression: "metrics.resource_metrics.all(r, r.scope_metrics.all(s, s.metrics.all(m, m.gauge.data_points.all(dp, dp.attributes.exists(a, a.key == 'visibility' && is_identifier(a.value.string_value)) && dp.attributes.exists(a, a.key == 'tenant.id' && is_uuid(a.value.string_value))))))",
+			event:      validMetricEvent(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			spec := map[string]any{"on_mismatch": "reject", tc.signal: tc.expression}
+			stage, err := newStage("validate", spec)
+			require.NoError(t, err)
+			require.NoError(t, stage.Notify(t.Context(), &tc.event))
+		})
+	}
+}
+
+func validLogEvent() domain.Event {
+	record := &logspb.LogRecord{Attributes: []*commonpb.KeyValue{
+		stringAttribute("log.type", "AUDIT"),
+		stringAttribute("tenant.id", "01234567-89ab-cdef-0123-456789abcdef"),
+	}}
+	scope := &logspb.ScopeLogs{LogRecords: []*logspb.LogRecord{record}}
+	resource := &logspb.ResourceLogs{ScopeLogs: []*logspb.ScopeLogs{scope}}
+	return domain.Event{Logs: &logspb.LogsData{ResourceLogs: []*logspb.ResourceLogs{resource}}}
+}
+
+func validMetricEvent() domain.Event {
+	point := &metricspb.NumberDataPoint{Attributes: []*commonpb.KeyValue{
+		stringAttribute("visibility", "PUBLIC_1"),
+		stringAttribute("tenant.id", "01234567-89ab-cdef-0123-456789abcdef"),
+	}}
+	metric := &metricspb.Metric{
+		Data: &metricspb.Metric_Gauge{Gauge: &metricspb.Gauge{DataPoints: []*metricspb.NumberDataPoint{point}}},
+	}
+	scope := &metricspb.ScopeMetrics{Metrics: []*metricspb.Metric{metric}}
+	resource := &metricspb.ResourceMetrics{ScopeMetrics: []*metricspb.ScopeMetrics{scope}}
+	return domain.Event{Metrics: &metricspb.MetricsData{ResourceMetrics: []*metricspb.ResourceMetrics{resource}}}
+}
+
+func stringAttribute(key, value string) *commonpb.KeyValue {
+	return &commonpb.KeyValue{
+		Key: key,
+		Value: &commonpb.AnyValue{
+			Value: &commonpb.AnyValue_StringValue{StringValue: value},
+		},
+	}
+}
+
 func TestCELValidatorEvaluationErrorRejects(t *testing.T) {
 	t.Parallel()
 
@@ -425,7 +491,7 @@ func TestCELValidatorEvaluationErrorRejects(t *testing.T) {
 		expression string
 	}{
 		{name: "missing list index", expression: "logs.resource_logs[0].resource.attributes.size() > 0"},
-		{name: "result is not a bool", expression: "logs.resource_logs.size()"},
+		{name: "dyn result is not a bool", expression: "dyn(logs.resource_logs.size())"},
 	}
 
 	for _, c := range cases {
@@ -441,6 +507,25 @@ func TestCELValidatorEvaluationErrorRejects(t *testing.T) {
 			err = stage.Notify(t.Context(), &domain.Event{Logs: &logspb.LogsData{}})
 			require.ErrorIs(t, err, domain.ErrEventRejected)
 			assert.ErrorIs(t, err, cel.ErrEvaluation)
+		})
+	}
+}
+
+func TestCELValidatorRejectsANonBoolExpression(t *testing.T) {
+	t.Parallel()
+	for signal, c := range map[string]struct {
+		expression string
+		want       error
+	}{
+		"logs":    {"logs.resource_logs.size()", cel.ErrInvalidLogsExpression},
+		"metrics": {"metrics.resource_metrics.size()", cel.ErrInvalidMetricsExpression},
+		"traces":  {"traces.resource_spans.size()", cel.ErrInvalidTracesExpression},
+	} {
+		t.Run(signal, func(t *testing.T) {
+			t.Parallel()
+			_, err := newStage("", map[string]any{signal: c.expression, "on_mismatch": "reject"})
+			require.ErrorIs(t, err, c.want, "a non-bool expression fails when the stage is created, not on every event")
+			assert.ErrorIs(t, err, celenv.ErrNotBool)
 		})
 	}
 }

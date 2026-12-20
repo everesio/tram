@@ -30,6 +30,7 @@ import (
 	storagedrivers "github.com/go-tram/tram/internal/adapters/objectstorage/drivers"
 	"github.com/go-tram/tram/internal/adapters/source/base"
 	"github.com/go-tram/tram/internal/core/domain"
+	"github.com/go-tram/tram/internal/metrics"
 )
 
 const (
@@ -67,7 +68,13 @@ func Check(source domain.SourceSpec, validator *validator.Validate) error {
 	}
 	if p.store != nil {
 		// A store is created from its options without contacting it.
-		_, objects, readerErr := newReader(p.base.Spec(), p.store, domain.LineContext{}, p.base.Name())
+		_, objects, readerErr := newReader(
+			p.base.Spec(),
+			p.store,
+			metrics.Groups{},
+			domain.LineContext{},
+			p.base.Name(),
+		)
 		if readerErr != nil {
 			return readerErr
 		}
@@ -95,7 +102,8 @@ func newSource(
 	var resolve func(context.Context, []byte) ([]byte, error)
 	if p.store != nil {
 		var reader *claimcheck.Reader
-		if reader, s.objects, err = newReader(p.base.Spec(), p.store, line, p.base.Name()); err != nil {
+		groups := objectstorage.NewGroups(otel.GetMeterProvider(), source.Metrics)
+		if reader, s.objects, err = newReader(p.base.Spec(), p.store, groups, line, p.base.Name()); err != nil {
 			return nil, err
 		}
 		resolve = reader.Resolve
@@ -157,6 +165,7 @@ func parse(
 func newReader(
 	spec *Spec,
 	store *claimcheck.Store,
+	groups metrics.Groups,
 	line domain.LineContext,
 	nodeName string,
 ) (*claimcheck.Reader, objectstorage.Store, error) {
@@ -173,7 +182,7 @@ func newReader(
 		_ = objects.Close()
 		return nil, nil, errors.New("the claim check's object storage driver cannot read objects")
 	}
-	objectReader = objectstorage.WithReaderMetrics(objectReader, otel.GetMeterProvider(), line.Name, nodeName,
+	objectReader = objectstorage.WithReaderMetrics(objectReader, groups, line, nodeName,
 		objectstorage.ClaimCheckNames())
 	objects = objectReader
 	claimReader, err := claimcheck.NewReader(objects, timeout)

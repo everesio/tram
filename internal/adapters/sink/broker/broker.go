@@ -30,6 +30,7 @@ import (
 	storagedrivers "github.com/go-tram/tram/internal/adapters/objectstorage/drivers"
 	"github.com/go-tram/tram/internal/adapters/sink/base"
 	"github.com/go-tram/tram/internal/core/domain"
+	"github.com/go-tram/tram/internal/metrics"
 )
 
 const (
@@ -90,9 +91,8 @@ func newSink(
 		return nil, err
 	}
 	if p.claims != nil {
-		if p.claims.writer, err = newWriter(
-			p.base.Name(), p.base.Spec(), p.store, line.Name, p.base.Name(),
-		); err != nil {
+		groups := objectstorage.NewGroups(otel.GetMeterProvider(), sink.Metrics)
+		if p.claims.writer, err = newWriter(p.base.Name(), p.base.Spec(), p.store, groups, line); err != nil {
 			return nil, err
 		}
 	}
@@ -122,7 +122,7 @@ func Check(sink domain.SinkSpec, validator *validator.Validate) error {
 	}
 	if p.claims != nil {
 		// A store is created from its options without contacting it.
-		writer, writerErr := newWriter(p.base.Name(), p.base.Spec(), p.store, "", p.base.Name())
+		writer, writerErr := newWriter(p.base.Name(), p.base.Spec(), p.store, metrics.Groups{}, domain.LineContext{})
 		if writerErr != nil {
 			return writerErr
 		}
@@ -172,7 +172,8 @@ func newWriter(
 	name string,
 	spec *Spec,
 	store *claimcheck.Store,
-	lineName, nodeName string,
+	groups metrics.Groups,
+	line domain.LineContext,
 ) (*claimcheck.Writer, error) {
 	timeout, err := claimcheck.ParseTimeout(spec.ClaimCheck.Timeout)
 	if err != nil {
@@ -182,9 +183,7 @@ func newWriter(
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", claimcheck.Field, err)
 	}
-	objects = objectstorage.WithMetrics(
-		objects, otel.GetMeterProvider(), lineName, nodeName, objectstorage.ClaimCheckNames(),
-	)
+	objects = objectstorage.WithMetrics(objects, groups, line, name, objectstorage.ClaimCheckNames())
 	return claimcheck.NewWriter(objects, spec.Compression, timeout, claimSource(name)), nil
 }
 
@@ -202,19 +201,19 @@ func (s *Sink) Notify(ctx context.Context, event *domain.Event) error {
 		// again, so the event is rejected instead of retried. It must not
 		// count as delivered either, which would lose it silently.
 		s.logger.WarnContext(ctx, "Could not resolve destination, rejecting event", slog.Any("error", err))
-		return fmt.Errorf("%w: could not resolve destination: %w", domain.ErrEventRejected, err)
+		return domain.Rejectf("could not resolve destination: %w", err)
 	}
 	if err = s.send(ctx, messages); err != nil {
 		if errors.Is(err, objectstorage.ErrRejected) {
 			// The store refuses the same object on every try.
 			s.logger.WarnContext(ctx, "Claim check store rejected an object, rejecting event", slog.Any("error", err))
-			return fmt.Errorf("%w: %w", domain.ErrEventRejected, err)
+			return domain.Reject(err)
 		}
 		if errors.Is(err, contract.ErrMessageTooLarge) {
 			// The same message is too large on every try, so retrying would
 			// never end.
 			s.logger.WarnContext(ctx, "Message too large for the broker, rejecting event", slog.Any("error", err))
-			return fmt.Errorf("%w: %w", domain.ErrEventRejected, err)
+			return domain.Reject(err)
 		}
 		return fmt.Errorf("failed to send event: %w", err)
 	}

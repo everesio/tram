@@ -35,7 +35,7 @@ func eval(t *testing.T, expression string) any {
 	require.NoError(t, err)
 	ast, issues := env.Compile(expression)
 	require.NoError(t, issues.Err())
-	program, err := env.Program(ast)
+	program, err := env.Program(ast, celenv.ProgramOptions()...)
 	require.NoError(t, err)
 	out, _, err := program.Eval(map[string]any{"record": record()})
 	require.NoError(t, err)
@@ -58,6 +58,13 @@ func TestFunctions(t *testing.T) {
 		{name: "get_attr string", expression: "record.attributes.get_attr('service')", want: "Checkout-EU"},
 		{name: "get_attr missing is empty", expression: "record.attributes.get_attr('nope')", want: ""},
 		{name: "get_attr non-string is empty", expression: "record.attributes.get_attr('replicas')", want: ""},
+		{name: "identifier valid", expression: "is_identifier('A_09-z')", want: true},
+		{name: "identifier empty", expression: "is_identifier('')", want: false},
+		{name: "identifier rejects punctuation", expression: "is_identifier('name.value')", want: false},
+		{name: "identifier rejects non-ASCII", expression: "is_identifier('café')", want: false},
+		{name: "uuid valid", expression: "is_uuid('01234567-89ab-cdef-0123-456789abcdef')", want: true},
+		{name: "uuid rejects uppercase", expression: "is_uuid('01234567-89AB-cdef-0123-456789abcdef')", want: false},
+		{name: "uuid rejects malformed", expression: "is_uuid('01234567-89ab-cdef-0123-456789abcde')", want: false},
 		{
 			name:       "string functions",
 			expression: "attr(record.attributes, 'service').lowerAscii().split('-')[0]",
@@ -71,6 +78,67 @@ func TestFunctions(t *testing.T) {
 			assert.Equal(t, tc.want, eval(t, tc.expression))
 		})
 	}
+}
+
+func TestProgramOptionsCompileAConstantPatternOnce(t *testing.T) {
+	t.Parallel()
+	env, err := celenv.New(cel.Variable("record", cel.ObjectType(celenv.LogRecordType)))
+	require.NoError(t, err)
+
+	valid, issues := env.Compile("record.attributes.get_attr('service').matches('^[A-Z][a-z]+-[A-Z]{2}$')")
+	require.NoError(t, issues.Err())
+	program, err := env.Program(valid, celenv.ProgramOptions()...)
+	require.NoError(t, err)
+	out, _, err := program.Eval(map[string]any{"record": record()})
+	require.NoError(t, err)
+	assert.Equal(t, true, out.Value())
+
+	invalid, issues := env.Compile("record.attributes.get_attr('service').matches('[')")
+	require.NoError(t, issues.Err(), "the pattern is a plain string to the type checker")
+	_, err = env.Program(invalid, celenv.ProgramOptions()...)
+	assert.Error(t, err, "the pattern is compiled with the program, not on every evaluation")
+}
+
+func TestCompileBool(t *testing.T) {
+	t.Parallel()
+	env, err := celenv.New()
+	require.NoError(t, err)
+	recordVar := cel.Variable("record", cel.ObjectType(celenv.LogRecordType))
+	vars := map[string]any{"record": record()}
+
+	program, err := celenv.CompileBool(env, "record.severity_text == 'WARN'", recordVar)
+	require.NoError(t, err)
+	ok, err := celenv.Bool(program, vars)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	_, err = celenv.CompileBool(env, "record.severity_text", recordVar)
+	require.ErrorIs(t, err, celenv.ErrNotBool, "a string expression is no condition")
+
+	_, err = celenv.CompileBool(env, "nope == 1", recordVar)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, celenv.ErrNotBool, "an unknown variable fails to compile")
+
+	program, err = celenv.CompileBool(env, "attr(record.attributes, 'service')", recordVar)
+	require.NoError(t, err, "a dyn expression may return a bool")
+	_, err = celenv.Bool(program, vars)
+	assert.ErrorIs(t, err, celenv.ErrNotBool, "Bool checks what a dyn expression returned")
+}
+
+func TestCompileExtendsOnlyItsOwnEnvironment(t *testing.T) {
+	t.Parallel()
+	env, err := celenv.New()
+	require.NoError(t, err)
+
+	program, err := celenv.Compile(env, "record.severity_text",
+		cel.Variable("record", cel.ObjectType(celenv.LogRecordType)))
+	require.NoError(t, err)
+	out, _, err := program.Eval(map[string]any{"record": record()})
+	require.NoError(t, err)
+	assert.Equal(t, "WARN", out.Value())
+
+	_, err = celenv.Compile(env, "record.severity_text")
+	assert.Error(t, err, "the variables of one expression do not leak into env")
 }
 
 func TestNewKeepsTheOptionsOfTheCaller(t *testing.T) {

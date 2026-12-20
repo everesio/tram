@@ -18,10 +18,19 @@
 //     which need a string; attr is the general one.
 //   - the string functions of CEL's strings extension, e.g. lowerAscii,
 //     upperAscii, split, replace, substring, trim and indexOf.
+//   - is_identifier(value): whether value contains only ASCII letters,
+//     digits, underscores or hyphens, with at least one character.
+//   - is_uuid(value): whether value is a lowercase, hyphenated UUID.
+//
+// Compile, CompileBool and Bool compile and evaluate the expressions of all
+// users alike. Every program is created with ProgramOptions, so constant parts
+// of an expression, e.g. the pattern of matches, are prepared once and not on
+// every evaluation.
 package celenv
 
 import (
 	"errors"
+	"fmt"
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common/types"
@@ -46,11 +55,20 @@ const (
 	MetricType      = "opentelemetry.proto.metrics.v1.Metric"
 	SpanType        = "opentelemetry.proto.trace.v1.Span"
 	keyValueType    = "opentelemetry.proto.common.v1.KeyValue"
+	uuidLength      = 36
+	uuidHyphen1     = 8
+	uuidHyphen2     = 13
+	uuidHyphen3     = 18
+	uuidHyphen4     = 23
 )
 
 var (
 	errNotAttributes = errors.New("attr needs a list of attributes")
 	errKeyNotString  = errors.New("attr needs a string key")
+
+	// ErrNotBool is returned by CompileBool for an expression of another type
+	// and by Bool for a dyn expression that returned something else.
+	ErrNotBool = errors.New("CEL expression must return a bool")
 )
 
 // New returns the environment with the OTLP types and the functions, extended
@@ -82,8 +100,76 @@ func New(opts ...cel.EnvOption) (*cel.Env, error) {
 				[]*cel.Type{cel.ListType(cel.ObjectType(keyValueType)), cel.StringType}, cel.StringType,
 				cel.BinaryBinding(getAttr)),
 		),
+		cel.Function("is_identifier",
+			cel.Overload("is_identifier_string", []*cel.Type{cel.StringType}, cel.BoolType,
+				cel.UnaryBinding(isIdentifier)),
+		),
+		cel.Function("is_uuid",
+			cel.Overload("is_uuid_string", []*cel.Type{cel.StringType}, cel.BoolType,
+				cel.UnaryBinding(isUUID)),
+		),
 	}
 	return cel.NewEnv(append(base, opts...)...)
+}
+
+// ProgramOptions returns the options every program of the environment is
+// created with. OptOptimize folds constants and compiles a constant pattern of
+// matches once; without it, cel-go compiles the pattern on every evaluation.
+func ProgramOptions() []cel.ProgramOption {
+	return []cel.ProgramOption{cel.EvalOptions(cel.OptOptimize)}
+}
+
+// Compile compiles expression in env, extended by vars, into a program created
+// with ProgramOptions.
+func Compile(env *cel.Env, expression string, vars ...cel.EnvOption) (cel.Program, error) {
+	program, _, err := compile(env, expression, vars)
+	return program, err
+}
+
+// CompileBool compiles like Compile an expression that returns a bool. An
+// expression whose type is only known at evaluation, dyn, e.g. attr(...),
+// passes; Bool checks its result.
+func CompileBool(env *cel.Env, expression string, vars ...cel.EnvOption) (cel.Program, error) {
+	program, out, err := compile(env, expression, vars)
+	if err != nil {
+		return nil, err
+	}
+	if out != cel.BoolType && out != cel.DynType {
+		return nil, fmt.Errorf("%w, not %s", ErrNotBool, out)
+	}
+	return program, nil
+}
+
+func compile(env *cel.Env, expression string, vars []cel.EnvOption) (cel.Program, *cel.Type, error) {
+	if len(vars) > 0 {
+		var err error
+		if env, err = env.Extend(vars...); err != nil {
+			return nil, nil, err
+		}
+	}
+	ast, issues := env.Compile(expression)
+	if issues != nil && issues.Err() != nil {
+		return nil, nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
+	}
+	program, err := env.Program(ast, ProgramOptions()...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to build CEL program: %w", err)
+	}
+	return program, ast.OutputType(), nil
+}
+
+// Bool evaluates program, compiled with CompileBool, with vars: a map of the
+// variables or an activation.
+func Bool(program cel.Program, vars any) (bool, error) {
+	out, _, err := program.Eval(vars)
+	if err != nil {
+		return false, err
+	}
+	value, ok := out.Value().(bool)
+	if !ok {
+		return false, fmt.Errorf("%w, it returned %T", ErrNotBool, out.Value())
+	}
+	return value, nil
 }
 
 // lookup returns the value of key in list, nil if it is missing.
@@ -135,4 +221,54 @@ func getAttr(list, key ref.Val) ref.Val {
 		return failure
 	}
 	return types.String(value.GetStringValue())
+}
+
+func isIdentifier(value ref.Val) ref.Val {
+	str, ok := value.(types.String)
+	if !ok {
+		return types.MaybeNoSuchOverloadErr(value)
+	}
+	if len(str) == 0 {
+		return types.False
+	}
+	for i := range len(str) {
+		c := str[i]
+		if !isASCIIIdentifierByte(c) {
+			return types.False
+		}
+	}
+	return types.True
+}
+
+func isUUID(value ref.Val) ref.Val {
+	str, ok := value.(types.String)
+	if !ok {
+		return types.MaybeNoSuchOverloadErr(value)
+	}
+	if len(str) != uuidLength {
+		return types.False
+	}
+	for i := range len(str) {
+		c := str[i]
+		switch i {
+		case uuidHyphen1, uuidHyphen2, uuidHyphen3, uuidHyphen4:
+			if c != '-' {
+				return types.False
+			}
+		default:
+			if !isLowerHexDigit(c) {
+				return types.False
+			}
+		}
+	}
+	return types.True
+}
+
+func isASCIIIdentifierByte(c byte) bool {
+	return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
+		('0' <= c && c <= '9') || c == '_' || c == '-'
+}
+
+func isLowerHexDigit(c byte) bool {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
 }

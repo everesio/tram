@@ -46,7 +46,7 @@ func (c *capture) Notify(_ context.Context, e *domain.Event) error {
 func newStage(t *testing.T, spec map[string]any) (*transform.Transform, *capture) {
 	t.Helper()
 	s, err := transform.New(domain.StageSpec{Name: "normalize", Type: transform.Type, From: "in", Spec: spec},
-		validator.New(), slog.New(slog.DiscardHandler), noop.NewMeterProvider(), "line-1")
+		validator.New(), slog.New(slog.DiscardHandler), noop.NewMeterProvider(), domain.LineContext{Name: "line-1"})
 	require.NoError(t, err)
 	c := &capture{}
 	require.NoError(t, s.Subscribe(c))
@@ -269,7 +269,7 @@ func TestSpecIsValidated(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, err := transform.New(domain.StageSpec{Name: "t", Type: transform.Type, Spec: spec},
-				validator.New(), slog.New(slog.DiscardHandler), noop.NewMeterProvider(), "s")
+				validator.New(), slog.New(slog.DiscardHandler), noop.NewMeterProvider(), domain.LineContext{Name: "s"})
 			assert.Error(t, err)
 		})
 	}
@@ -279,9 +279,10 @@ func TestFailuresAreCounted(t *testing.T) {
 	t.Parallel()
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	s, err := transform.New(domain.StageSpec{Name: "normalize", Type: transform.Type, Spec: celSpec("", "logs",
-		map[string]any{"set": "attributes['x']", "value": "attr(record.attributes, 'nope')"})},
-		validator.New(), slog.New(slog.DiscardHandler), provider, "line-1")
+	s, err := transform.New(domain.StageSpec{Name: "normalize", Type: transform.Type,
+		Metrics: domain.ComponentMetrics{transform.GroupFailures: true}, Spec: celSpec("", "logs",
+			map[string]any{"set": "attributes['x']", "value": "attr(record.attributes, 'nope')"})},
+		validator.New(), slog.New(slog.DiscardHandler), provider, domain.LineContext{Name: "line-1"})
 	require.NoError(t, err)
 	require.NoError(t, s.Subscribe(&capture{}))
 

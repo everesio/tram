@@ -70,6 +70,7 @@ spec:
     type: ClusterIP                 # default
   runtime:                          # maps to flags of tram server
     logLevel: info                  # --log-level, default info
+    logFormat: text                 # --log-format: text or json, default the dispatcher's --depot-log-format
     api:
       httpPort: 8080                # --http-endpoint, also serves /metrics; default 8080
       grpcPort: 50051               # --grpc-endpoint; default 50051
@@ -101,7 +102,7 @@ spec:
 apiVersion: io.tram.core/v1
 kind: Line
 metadata:
-  name: resource-to-router-audit
+  name: resource-to-line-audit
   namespace: tram-nats-13
 spec:
   depotRefs:
@@ -191,7 +192,7 @@ stateDiagram-v2
 | Scaling up while a volume is drained | Stops the drain Job; the instance continues with its volume |
 | The Depot is deleted | Keeps it (finalizer `tram.io/drain-buffers`) until all its volumes are drained, after stopping its instances |
 
-A **drain Job** (`tram-drain-<random>`, labels `tram.io/drain=<depot>` and `tram.io/ordinal=<n>`) runs `tram drain` with the volume mounted: it loads the Depot's Lines and runs only those that read from a buffer, also suspended ones, and treats all others as suspended, so nothing writes to the volume any more. It ends once every queue is empty or holds only expired events, also queues no Line reads any more, so it takes at most about the largest `max_age` after the instance stopped. Its pod is not selected by the Depot's Service or disruption budget and uses `storage.drainResources`. When it is done, the volume is deleted, and the Job stays for an hour, so its logs show what it delivered (`kubectl logs -l tram.io/drain=<depot>`). Its finished pod still uses the volume, so the claim stays `Terminating` until the Job goes; if an instance needs a volume of the same name before, because storage was added back or the Depot scaled up, the dispatcher deletes the Job, and with it its logs, right away. If a drain Job fails after its retries, the volume is kept and the Depot's `Draining` condition says so; delete the Job to try again. If a drain Job never finishes, e.g. because its volume cannot be attached, the volume is deleted once the Job is older than the largest `max_age` of the Depot's buffer sinks (at least 24 hours) plus one hour, since everything on it has expired by then.
+A **drain Job** (`tram-drain-<hash>`, the same name for every attempt at one volume claim, so the dispatcher never starts two for one volume; labels `tram.io/drain=<depot>` and `tram.io/ordinal=<n>`) runs `tram drain` with the volume mounted: it loads the Depot's Lines and runs only those that read from a buffer, also suspended ones, and treats all others as suspended, so nothing writes to the volume any more. It ends once every queue is empty or holds only expired events, also queues no Line reads any more, so it takes at most about the largest `max_age` after the instance stopped. Its pod is not selected by the Depot's Service or disruption budget and uses `storage.drainResources`. When it is done, the volume is deleted, and the Job stays for an hour, so its logs show what it delivered (`kubectl logs -l tram.io/drain=<depot>`). Its finished pod still uses the volume, so the claim stays `Terminating` until the Job goes; if an instance needs a volume of the same name before, because storage was added back or the Depot scaled up, the dispatcher deletes the Job, and with it its logs, right away. If a drain Job fails after its retries, the volume is kept and the Depot's `Draining` condition says so; delete the Job to try again. If a drain Job never finishes, e.g. because its volume cannot be attached, the volume is deleted once the Job is older than the largest `max_age` of the Depot's buffer sinks (at least 24 hours) plus one hour, since everything on it has expired by then.
 
 Deleting or suspending a Line discards nothing: what its buffer sink wrote waits in the queue until a reading Line delivers it or it expires, like messages of a broker without a consumer.
 
@@ -201,7 +202,7 @@ Removing storage ends the buffers on the Depot, so the dispatcher asks the Lines
 
 1. Suspend the Lines that write to buffers (`spec.suspended: true`), or remove their buffer sinks. Their sources stop, so their clients can no longer send to them. Keep the Lines that read from the buffers
 2. Remove `spec.storage` from the Depot. The dispatcher starts a Deployment; once it is ready, it deletes the StatefulSet
-3. A drain Job per volume runs the reading Lines against it and delivers through their sinks. A volume is deleted once its queues are empty, or their events expired because the destination stayed down
+3. A drain Job per volume runs the reading Lines against it and delivers through their sinks. A volume is deleted once its queues are empty, or their events expired because downstream stayed down
 4. Delete the reading Lines, or keep them for when the Depot gets storage again
 
 On instances without storage, Lines with a buffer sink or source do not run: they are not mounted (`status.mounted` is `false`), and report `StorageAvailable=False` per Depot.
@@ -320,7 +321,7 @@ spec:
 | `source` | Yes | The source: `name`, `type` and its `spec` |
 | `stages[]` | No | The stages: `name`, `type`, `from` (the source or a stage) and `spec` |
 | `sinks[]` | Yes | The sinks: `name`, `type`, `from` (the source or a stage) and `spec` |
-| `metrics` | No | The metrics the line records, per kind of node: `records` and `duration` (each with `source`, `stages`, `sinks`) and `request_size`; unset fields keep their defaults, see [Choosing the metrics of a line](../../../docs.md#choosing-the-metrics-of-a-line) |
+| `metrics` | No | The metrics the line records, per kind of node: `records`, `duration` and `bytes` (each with `source`, `stages`, `sinks`), `request_size`, and `labels` added to all of them; unset fields keep their defaults, see [Choosing the metrics of a line](../../../docs.md#choosing-the-metrics-of-a-line) and [Labelling the metrics of a line](../../../docs.md#labelling-the-metrics-of-a-line) |
 | `suspended` | No | `true` keeps the line defined but does not run its source: no ports are opened and no consumers are attached. Default `false` |
 
 The status:
@@ -377,12 +378,12 @@ A value in a component's `spec` can also be the merged `data` of all `ConfigMap`
 
 ```yaml
   stages:
-    - name: router
+    - name: line
       type: value_map
       from: in
       spec:
         source_attr: tenant.id
-        target_attr: router.id
+        target_attr: line.id
         default: unassigned
         driver: static
         static:
@@ -395,17 +396,17 @@ A value in a component's `spec` can also be the merged `data` of all `ConfigMap`
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: tenant-routing-router-1
+  name: tenant-routing-line-1
   labels:
     tram.io/table: tenant-routing
 data:
-  tenant-a: router-1
-  tenant-b: router-1
+  tenant-a: line-1
+  tenant-b: line-1
 ```
 
 - The selector takes `matchLabels` and `matchExpressions`, at least one of them. The value is an object with the keys and values of `data` of every matching config map; `binaryData` is ignored
-- Split a table over as many config maps as needed, e.g. one per router. A key may be in several of them only with the same value. Different values are a conflict: the error names the key and both config maps
-- With `merge: union` next to `configMapSelector`, a key in several config maps is no conflict: its value is the sorted list of all their values, without duplicates. Since a `value_map` passes a record on once per value, one config map per router then sends a tenant listed in several of them to each of those routers:
+- Split a table over as many config maps as needed, e.g. one per line. A key may be in several of them only with the same value. Different values are a conflict: the error names the key and both config maps
+- With `merge: union` next to `configMapSelector`, a key in several config maps is no conflict: its value is the sorted list of all their values, without duplicates. Since a `value_map` passes a record on once per value, one config map per line then sends a tenant listed in several of them to each of those lines:
 
   ```yaml
   table:

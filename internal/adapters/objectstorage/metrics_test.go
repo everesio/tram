@@ -11,12 +11,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/go-tram/tram/internal/adapters/objectstorage"
+	"github.com/go-tram/tram/internal/core/domain"
+	"github.com/go-tram/tram/internal/metrics"
 )
 
 type metricsTestStore struct{}
@@ -37,7 +41,11 @@ func TestStoreMetrics(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
 	store := objectstorage.WithReaderMetrics(
-		metricsTestStore{}, provider, "telemetry", "archive", objectstorage.SinkNames(),
+		metricsTestStore{},
+		allGroups(provider),
+		domain.LineContext{Name: "telemetry"},
+		"archive",
+		objectstorage.SinkNames(),
 	)
 	require.NoError(t, store.Put(t.Context(), objectstorage.Object{Key: "a", Body: []byte("abc")}))
 	body, err := store.Get(t.Context(), "a")
@@ -60,13 +68,13 @@ func TestStoreMetrics(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, puts.DataPoints, 1)
 	require.Equal(t, int64(1), puts.DataPoints[0].Value)
-	requireMetricLabels(t, puts.DataPoints[0].Attributes, "archive", "object_storage", "success")
+	requireMetricLabels(t, puts.DataPoints[0].Attributes, "archive", "object_storage", "ok")
 
 	gets, ok := metrics["tram.sink.object_storage.gets"].(metricdata.Sum[int64])
 	require.True(t, ok)
 	require.Len(t, gets.DataPoints, 1)
 	require.Equal(t, int64(1), gets.DataPoints[0].Value)
-	requireMetricLabels(t, gets.DataPoints[0].Attributes, "archive", "object_storage", "success")
+	requireMetricLabels(t, gets.DataPoints[0].Attributes, "archive", "object_storage", "ok")
 
 	putDuration, ok := metrics["tram.sink.object_storage.put.duration"].(metricdata.Histogram[float64])
 	require.True(t, ok)
@@ -96,7 +104,11 @@ func TestStoreMetrics(t *testing.T) {
 	requireMetricLabels(t, getBytes.DataPoints[0].Attributes, "archive", "object_storage", "")
 
 	claimStore := objectstorage.WithReaderMetrics(
-		metricsTestStore{}, provider, "telemetry", "broker", objectstorage.ClaimCheckNames(),
+		metricsTestStore{},
+		allGroups(provider),
+		domain.LineContext{Name: "telemetry"},
+		"broker",
+		objectstorage.ClaimCheckNames(),
 	)
 	claimBody, err := claimStore.Get(t.Context(), "claim")
 	require.NoError(t, err)
@@ -111,7 +123,7 @@ func TestStoreMetrics(t *testing.T) {
 	claimGets, ok := metrics["tram.source.broker.claim_check.gets"].(metricdata.Sum[int64])
 	require.True(t, ok)
 	require.Len(t, claimGets.DataPoints, 1)
-	requireMetricLabels(t, claimGets.DataPoints[0].Attributes, "broker", "claim_check", "success")
+	requireMetricLabels(t, claimGets.DataPoints[0].Attributes, "broker", "claim_check", "ok")
 }
 
 func TestMeasuredReaderRecordsBytesOnEarlyClose(t *testing.T) {
@@ -122,7 +134,11 @@ func TestMeasuredReaderRecordsBytesOnEarlyClose(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
 	store := objectstorage.WithReaderMetrics(
-		metricsTestStore{}, provider, "telemetry", "archive", objectstorage.SinkNames(),
+		metricsTestStore{},
+		allGroups(provider),
+		domain.LineContext{Name: "telemetry"},
+		"archive",
+		objectstorage.SinkNames(),
 	)
 	body, err := store.Get(t.Context(), "a")
 	require.NoError(t, err)
@@ -167,4 +183,49 @@ func requireMetricLabels(t *testing.T, attrs attribute.Set, node, use, outcome s
 		require.True(t, outcomeFound, "outcome")
 		require.Equal(t, outcome, got.AsString(), "outcome")
 	}
+}
+
+// allGroups turns every group of the object storage metrics on.
+func allGroups(provider otelmetric.MeterProvider) metrics.Groups {
+	return objectstorage.NewGroups(provider, domain.ComponentMetrics{
+		objectstorage.GroupOperations: true, objectstorage.GroupDurations: true, objectstorage.GroupSizes: true,
+	})
+}
+
+func TestStoreMetricsAreOffByDefault(t *testing.T) {
+	t.Parallel()
+
+	store := metricsTestStore{}
+	wrapped := objectstorage.WithReaderMetrics(store, objectstorage.NewGroups(metric.NewMeterProvider(), nil),
+		domain.LineContext{Name: "telemetry"}, "archive", objectstorage.SinkNames())
+	assert.Equal(t, objectstorage.Reader(store), wrapped, "with every group off the store is not wrapped")
+}
+
+func TestStoreMetricsRecordOnlyTheirGroups(t *testing.T) {
+	t.Parallel()
+
+	reader := metric.NewManualReader()
+	provider := metric.NewMeterProvider(metric.WithReader(reader))
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+
+	line := domain.LineContext{Name: "telemetry", Metrics: domain.MetricsSpec{Labels: map[string]string{"setup": "a"}}}
+	store := objectstorage.WithReaderMetrics(metricsTestStore{},
+		objectstorage.NewGroups(provider, domain.ComponentMetrics{objectstorage.GroupOperations: true}),
+		line, "archive", objectstorage.SinkNames())
+	require.NoError(t, store.Put(t.Context(), objectstorage.Object{Key: "a", Body: []byte("abc")}))
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &collected))
+	var names []string
+	for _, scope := range collected.ScopeMetrics {
+		for _, item := range scope.Metrics {
+			names = append(names, item.Name)
+			sum, ok := item.Data.(metricdata.Sum[int64])
+			require.True(t, ok, item.Name)
+			setup, found := sum.DataPoints[0].Attributes.Value("setup")
+			require.True(t, found, "the labels of the line")
+			assert.Equal(t, "a", setup.AsString())
+		}
+	}
+	assert.Equal(t, []string{"tram.sink.object_storage.puts"}, names)
 }

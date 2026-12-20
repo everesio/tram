@@ -1312,6 +1312,11 @@ export interface DepotResource {
         httpPort?: number;
       };
       /**
+       * LogFormat is --log-format: text (logfmt) or json, one JSON object per
+       * line. Defaults to the dispatcher's --depot-log-format, else text.
+       */
+      logFormat?: "text" | "json";
+      /**
        * LogLevel is --log-level. Defaults to info.
        */
       logLevel?: "debug" | "info" | "warn" | "error";
@@ -1517,10 +1522,29 @@ export interface LineResource {
       name: string;
     }[];
     /**
-     * Metrics chooses the metrics the line records; unset fields keep their
-     * defaults.
+     * Metrics chooses the node metrics the line records, what the core
+     * measures around every node; unset fields keep their defaults. The
+     * metrics of a component are chosen at the component.
      */
     metrics?: {
+      /**
+       * Bytes covers tram.node.bytes, the size of the OTLP data a node
+       * received. Sinks default to true, sources and stages to false.
+       */
+      bytes?: {
+        /**
+         * Defaults to true.
+         */
+        sinks?: boolean;
+        /**
+         * Defaults to true.
+         */
+        source?: boolean;
+        /**
+         * Defaults to false.
+         */
+        stages?: boolean;
+      };
       /**
        * Duration covers tram.node.duration.
        */
@@ -1539,10 +1563,13 @@ export interface LineResource {
         stages?: boolean;
       };
       /**
-       * Lookups covers the lookup outcomes and values of value map stages,
-       * counted per record. Defaults to false.
+       * Labels are added to every metric of the line, e.g. the tenant it
+       * belongs to. Names are letters, digits and underscores, do
+       * not start with a digit or __, and are not one of TRAM's own labels.
        */
-      lookups?: boolean;
+      labels?: {
+        [k: string]: string | undefined;
+      };
       /**
        * Records covers tram.node.records and tram.node.records.out.
        */
@@ -1564,14 +1591,16 @@ export interface LineResource {
        * RequestSize covers tram.source.request.size. Defaults to true.
        */
       request_size?: boolean;
-      /**
-       * Tables covers the state of the tables of value map stages. Defaults to
-       * true.
-       */
-      tables?: boolean;
     };
     sinks: {
       from: string;
+      /**
+       * Metrics turns groups of the component's own metrics on or off, by the
+       * group's name; groups left out keep the component's default.
+       */
+      metrics?: {
+        [k: string]: boolean | undefined;
+      };
       name: string;
       /**
        * Spec is the component specific configuration. It is passed through
@@ -1583,6 +1612,13 @@ export interface LineResource {
       type: string;
     }[];
     source: {
+      /**
+       * Metrics turns groups of the component's own metrics on or off, by the
+       * group's name; groups left out keep the component's default.
+       */
+      metrics?: {
+        [k: string]: boolean | undefined;
+      };
       name: string;
       /**
        * Spec is the component specific configuration. It is passed through
@@ -1595,6 +1631,13 @@ export interface LineResource {
     };
     stages?: {
       from: string;
+      /**
+       * Metrics turns groups of the component's own metrics on or off, by the
+       * group's name; groups left out keep the component's default.
+       */
+      metrics?: {
+        [k: string]: boolean | undefined;
+      };
       name: string;
       /**
        * Spec is the component specific configuration. It is passed through

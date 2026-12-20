@@ -19,7 +19,13 @@
 package metrics
 
 import (
+	"maps"
+	"slices"
 	"strings"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/go-tram/tram/internal/core/domain"
 )
@@ -54,4 +60,51 @@ const (
 // Name("node", "records") is "tram.node.records".
 func Name(parts ...string) string {
 	return strings.Join(append([]string{Prefix}, parts...), ".")
+}
+
+// NodeLabels returns the labels of a node's metrics: its line and its name,
+// the labels the line adds to its metrics, then extra.
+func NodeLabels(line domain.LineContext, node string, extra ...attribute.KeyValue) []attribute.KeyValue {
+	labels := make([]attribute.KeyValue, 0, 2+len(line.Metrics.Labels)+len(extra))
+	labels = append(labels, attribute.String(LabelLine, line.Name), attribute.String(LabelNode, node))
+	for _, name := range slices.Sorted(maps.Keys(line.Metrics.Labels)) {
+		labels = append(labels, attribute.String(name, line.Metrics.Labels[name]))
+	}
+	return append(labels, extra...)
+}
+
+// WithNode is NodeLabels as the option of a measurement, for Add, Record and
+// Observe. Build it once per series: it sorts the labels into a set.
+func WithNode(line domain.LineContext, node string, extra ...attribute.KeyValue) metric.MeasurementOption {
+	return metric.WithAttributeSet(attribute.NewSet(NodeLabels(line, node, extra...)...))
+}
+
+// Groups hands out the meters of a component's metric groups: the provider's
+// for a group that is on, one that records nothing for a group that is off.
+// The component builds its instruments the same either way.
+type Groups struct {
+	provider metric.MeterProvider
+	scope    string
+	groups   domain.MetricGroups
+	set      domain.ComponentMetrics
+}
+
+// NewGroups returns the meters of a component with groups, as set by set.
+func NewGroups(
+	provider metric.MeterProvider, scope string, groups domain.MetricGroups, set domain.ComponentMetrics,
+) Groups {
+	return Groups{provider: provider, scope: scope, groups: groups, set: set}
+}
+
+// Meter returns the meter of group.
+func (g Groups) Meter(group string) metric.Meter {
+	if g.provider == nil || !g.groups.Enabled(g.set, group) {
+		return noop.Meter{}
+	}
+	return g.provider.Meter(g.scope)
+}
+
+// Enabled reports whether group is on.
+func (g Groups) Enabled(group string) bool {
+	return g.groups.Enabled(g.set, group)
 }

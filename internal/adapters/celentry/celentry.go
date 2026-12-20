@@ -5,7 +5,8 @@
 
 // Package celentry evaluates a CEL expression per log record, metric data
 // point and span, so sinks can route each entry by its own key, e.g. the NATS
-// sink by subject and the OTLP sink by URL.
+// sink by subject and the OTLP sink by URL, and stages can key their state by
+// it, e.g. the sequence stage its counters.
 package celentry
 
 import (
@@ -115,23 +116,10 @@ func Compile(e Expressions, extra ...cel.EnvOption) (Programs, error) {
 }
 
 func compile(celEnv *cel.Env, expression string, opts ...cel.EnvOption) (cel.Program, error) {
-	env, err := celEnv.Extend(opts...)
-	if err != nil {
-		return nil, err
-	}
 	if expression == "" {
 		expression = "true"
 	}
-	ast, issues := env.Compile(expression)
-	if issues != nil && issues.Err() != nil {
-		return nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
-	}
-
-	celProgram, err := env.Program(ast)
-	if err != nil {
-		return nil, fmt.Errorf("failed to build CEL program: %w", err)
-	}
-	return celProgram, nil
+	return celenv.Compile(celEnv, expression, opts...)
 }
 
 // String evaluates program, which must return a string.

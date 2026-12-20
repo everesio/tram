@@ -33,7 +33,7 @@
         "name": "header_attributes",
         "type": "map of string",
         "required": "No",
-        "description": "Request headers to copy into resource attributes, as header name → attribute key, e.g. `{\"X-Tram-Router\": \"tram.router.id\"}`. Over gRPC, the metadata of the same name. See below"
+        "description": "Request headers to copy into resource attributes, as header name → attribute key, e.g. `{\"X-Tram-Tenant\": \"tram.tenant.id\"}`. Over gRPC, the metadata of the same name. See below"
       },
       {
         "name": "max_request_bytes",
@@ -76,7 +76,7 @@
             "name": "header_attributes",
             "type": "map of string",
             "required": "No",
-            "description": "Request headers to copy into resource attributes, as header name → attribute key, e.g. `{\"X-Tram-Router\": \"tram.router.id\"}`. Over gRPC, the metadata of the same name. See below"
+            "description": "Request headers to copy into resource attributes, as header name → attribute key, e.g. `{\"X-Tram-Tenant\": \"tram.tenant.id\"}`. Over gRPC, the metadata of the same name. See below"
           },
           {
             "name": "max_request_bytes",
@@ -134,7 +134,7 @@
             "type": "string"
           },
           "type": "object",
-          "description": "Request headers to copy into resource attributes, as header name → attribute\nkey, e.g. `{\"X-Tram-Router\": \"tram.router.id\"}`. Over gRPC, the metadata of\nthe same name. See below."
+          "description": "Request headers to copy into resource attributes, as header name → attribute\nkey, e.g. `{\"X-Tram-Tenant\": \"tram.tenant.id\"}`. Over gRPC, the metadata of\nthe same name. See below."
         },
         "max_request_bytes": {
           "type": "integer",
@@ -1027,19 +1027,19 @@
           "name": "logs",
           "type": "string",
           "required": "No",
-          "description": "CEL expression evaluated once for all logs of an event. Must return a boolean. Without it, all logs match"
+          "description": "CEL expression evaluated once for all logs of an event. Must return a boolean; an expression of another type fails when the Line is loaded. Without it, all logs match"
         },
         {
           "name": "metrics",
           "type": "string",
           "required": "No",
-          "description": "CEL expression evaluated once for all metrics of an event. Must return a boolean. Without it, all metrics match"
+          "description": "CEL expression evaluated once for all metrics of an event. Must return a boolean; an expression of another type fails when the Line is loaded. Without it, all metrics match"
         },
         {
           "name": "traces",
           "type": "string",
           "required": "No",
-          "description": "CEL expression evaluated once for all traces of an event. Must return a boolean. Without it, all traces match"
+          "description": "CEL expression evaluated once for all traces of an event. Must return a boolean; an expression of another type fails when the Line is loaded. Without it, all traces match"
         }
       ]
     },
@@ -1073,19 +1073,19 @@
             "name": "logs",
             "type": "string",
             "required": "No",
-            "description": "CEL expression evaluated once for all logs of an event. Must return a boolean. Without it, all logs match"
+            "description": "CEL expression evaluated once for all logs of an event. Must return a boolean; an expression of another type fails when the Line is loaded. Without it, all logs match"
           },
           {
             "name": "metrics",
             "type": "string",
             "required": "No",
-            "description": "CEL expression evaluated once for all metrics of an event. Must return a boolean. Without it, all metrics match"
+            "description": "CEL expression evaluated once for all metrics of an event. Must return a boolean; an expression of another type fails when the Line is loaded. Without it, all metrics match"
           },
           {
             "name": "traces",
             "type": "string",
             "required": "No",
-            "description": "CEL expression evaluated once for all traces of an event. Must return a boolean. Without it, all traces match"
+            "description": "CEL expression evaluated once for all traces of an event. Must return a boolean; an expression of another type fails when the Line is loaded. Without it, all traces match"
           }
         ]
       }
@@ -1132,15 +1132,15 @@
           "properties": {
             "logs": {
               "type": "string",
-              "description": "CEL expression evaluated once for all logs of an event. Must return a\nboolean. Without it, all logs match."
+              "description": "CEL expression evaluated once for all logs of an event. Must return a\nboolean; an expression of another type fails when the Line is loaded.\nWithout it, all logs match."
             },
             "metrics": {
               "type": "string",
-              "description": "CEL expression evaluated once for all metrics of an event. Must return a\nboolean. Without it, all metrics match."
+              "description": "CEL expression evaluated once for all metrics of an event. Must return a\nboolean; an expression of another type fails when the Line is loaded.\nWithout it, all metrics match."
             },
             "traces": {
               "type": "string",
-              "description": "CEL expression evaluated once for all traces of an event. Must return a\nboolean. Without it, all traces match."
+              "description": "CEL expression evaluated once for all traces of an event. Must return a\nboolean; an expression of another type fails when the Line is loaded.\nWithout it, all traces match."
             }
           },
           "additionalProperties": false,
@@ -1739,7 +1739,7 @@
           "name": "table",
           "type": "map of []string",
           "required": "One of `table`, `table_ref`",
-          "description": "Embedded lookup table: a source value maps to a target value or a list of target values, e.g. `{\"tenant-a\": [\"router-1\", \"router-2\"]}`; a single string is a list of one. In a Kubernetes `Line` resource, the table can come from config maps selected by label, which keeps large tables out of the resource; see Config Maps"
+          "description": "Embedded lookup table: a source value maps to a target value or a list of target values, e.g. `{\"tenant-a\": [\"line-1\", \"line-2\"]}`; a single string is a list of one. In a Kubernetes `Line` resource, the table can come from config maps selected by label, which keeps large tables out of the resource; see Config Maps"
         },
         {
           "name": "table_ref",
@@ -1841,7 +1841,7 @@
             "name": "table",
             "type": "map of []string",
             "required": "One of `table`, `table_ref`",
-            "description": "Embedded lookup table: a source value maps to a target value or a list of target values, e.g. `{\"tenant-a\": [\"router-1\", \"router-2\"]}`; a single string is a list of one. In a Kubernetes `Line` resource, the table can come from config maps selected by label, which keeps large tables out of the resource; see Config Maps"
+            "description": "Embedded lookup table: a source value maps to a target value or a list of target values, e.g. `{\"tenant-a\": [\"line-1\", \"line-2\"]}`; a single string is a list of one. In a Kubernetes `Line` resource, the table can come from config maps selected by label, which keeps large tables out of the resource; see Config Maps"
           },
           {
             "name": "table_ref",
@@ -1988,7 +1988,7 @@
                 ]
               },
               "type": "object",
-              "description": "Embedded lookup table: a source value maps to a target value or a list of\ntarget values, e.g. `{\"tenant-a\": [\"router-1\", \"router-2\"]}`; a single\nstring is a list of one. In a Kubernetes `Line` resource, the table can\ncome from config maps selected by label, which keeps large tables out of\nthe resource; see Config Maps."
+              "description": "Embedded lookup table: a source value maps to a target value or a list of\ntarget values, e.g. `{\"tenant-a\": [\"line-1\", \"line-2\"]}`; a single\nstring is a list of one. In a Kubernetes `Line` resource, the table can\ncome from config maps selected by label, which keeps large tables out of\nthe resource; see Config Maps."
             },
             "table_ref": {
               "type": "string",
@@ -2755,6 +2755,479 @@
   },
   {
     "kind": "stage",
+    "type": "sequence",
+    "fields": [
+      {
+        "name": "key",
+        "type": "object",
+        "required": "Yes",
+        "description": "CEL expressions per signal that return the key a record is numbered by, e.g. a tenant. Every signal counts on its own. Records of a signal without an expression, and records whose key is empty, pass unnumbered"
+      },
+      {
+        "name": "epoch_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.epoch",
+        "description": "Attribute that receives the epoch: a UUIDv7 created with the counter of a key, which starts at 1 in every epoch"
+      },
+      {
+        "name": "number_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.number",
+        "description": "Attribute that receives the number of the event for the record's key"
+      },
+      {
+        "name": "count_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.count",
+        "description": "Attribute that receives how many records of the key the event holds"
+      },
+      {
+        "name": "idle_ttl",
+        "type": "string",
+        "required": "No",
+        "default": "0s",
+        "description": "How long the counter of a key is kept without events, as a Go duration; the next event of the key starts a new epoch. `0s` keeps every counter as long as the stage runs"
+      },
+      {
+        "name": "burn_markers",
+        "type": "bool",
+        "required": "No",
+        "description": "Send a burn marker when an event fails after it was numbered: per log key of the event, one log record with the attributes of the key's first record, its epoch and number and `burned_attr`, but no body and no count. A sequence check, or any consumer, then counts the number as burned instead of lost. Only logs get markers, as a marker data point or span would change the data of receivers that do not know it; needs `key.logs`"
+      },
+      {
+        "name": "burned_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.burned",
+        "description": "Attribute that marks a burn marker, set to true"
+      },
+      {
+        "name": "close_markers",
+        "type": "bool",
+        "required": "No",
+        "description": "Send a close marker when an epoch ends: when the stage stops, or `idle_ttl` or `max_keys` forgets a counter. Per log key, one log record with the attributes, resource and scope of the first record of its epoch, the epoch, the epoch's next number and `closed_attr`, but no body and no count. As the highest number of its epoch, it reveals the numbers lost before it, to a sequence check or any consumer that looks for gaps. Only logs get markers; needs `key.logs`"
+      },
+      {
+        "name": "closed_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.closed",
+        "description": "Attribute that marks a close marker, set to true"
+      },
+      {
+        "name": "max_keys",
+        "type": "int",
+        "required": "No",
+        "default": "0",
+        "description": "Most keys counted at once; beyond it the key idle the longest is forgotten and starts a new epoch with its next event. 0 means no limit"
+      }
+    ],
+    "tables": [
+      {
+        "fields": [
+          {
+            "name": "key",
+            "type": "object",
+            "required": "Yes",
+            "description": "CEL expressions per signal that return the key a record is numbered by, e.g. a tenant. Every signal counts on its own. Records of a signal without an expression, and records whose key is empty, pass unnumbered"
+          },
+          {
+            "name": "epoch_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.epoch",
+            "description": "Attribute that receives the epoch: a UUIDv7 created with the counter of a key, which starts at 1 in every epoch"
+          },
+          {
+            "name": "number_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.number",
+            "description": "Attribute that receives the number of the event for the record's key"
+          },
+          {
+            "name": "count_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.count",
+            "description": "Attribute that receives how many records of the key the event holds"
+          },
+          {
+            "name": "idle_ttl",
+            "type": "string",
+            "required": "No",
+            "default": "0s",
+            "description": "How long the counter of a key is kept without events, as a Go duration; the next event of the key starts a new epoch. `0s` keeps every counter as long as the stage runs"
+          },
+          {
+            "name": "burn_markers",
+            "type": "bool",
+            "required": "No",
+            "description": "Send a burn marker when an event fails after it was numbered: per log key of the event, one log record with the attributes of the key's first record, its epoch and number and `burned_attr`, but no body and no count. A sequence check, or any consumer, then counts the number as burned instead of lost. Only logs get markers, as a marker data point or span would change the data of receivers that do not know it; needs `key.logs`"
+          },
+          {
+            "name": "burned_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.burned",
+            "description": "Attribute that marks a burn marker, set to true"
+          },
+          {
+            "name": "close_markers",
+            "type": "bool",
+            "required": "No",
+            "description": "Send a close marker when an epoch ends: when the stage stops, or `idle_ttl` or `max_keys` forgets a counter. Per log key, one log record with the attributes, resource and scope of the first record of its epoch, the epoch, the epoch's next number and `closed_attr`, but no body and no count. As the highest number of its epoch, it reveals the numbers lost before it, to a sequence check or any consumer that looks for gaps. Only logs get markers; needs `key.logs`"
+          },
+          {
+            "name": "closed_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.closed",
+            "description": "Attribute that marks a close marker, set to true"
+          },
+          {
+            "name": "max_keys",
+            "type": "int",
+            "required": "No",
+            "default": "0",
+            "description": "Most keys counted at once; beyond it the key idle the longest is forgotten and starts a new epoch with its next event. 0 means no limit"
+          }
+        ]
+      },
+      {
+        "title": "Fields of `key`",
+        "fields": [
+          {
+            "name": "logs",
+            "type": "string",
+            "required": "One of `logs`, `metrics`, `traces`",
+            "description": "CEL expression returning the key of a log record"
+          },
+          {
+            "name": "metrics",
+            "type": "string",
+            "required": "One of `metrics`, `logs`, `traces`",
+            "description": "CEL expression returning the key of a metric data point"
+          },
+          {
+            "name": "traces",
+            "type": "string",
+            "required": "One of `traces`, `logs`, `metrics`",
+            "description": "CEL expression returning the key of a span"
+          }
+        ]
+      }
+    ],
+    "schema": {
+      "$id": "https://github.com/go-tram/tram/internal/adapters/stage/sequence/spec",
+      "properties": {
+        "key": {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "logs"
+                  ]
+                },
+                {
+                  "required": [
+                    "metrics"
+                  ]
+                },
+                {
+                  "required": [
+                    "traces"
+                  ]
+                }
+              ]
+            }
+          ],
+          "properties": {
+            "logs": {
+              "type": "string",
+              "description": "CEL expression returning the key of a log record."
+            },
+            "metrics": {
+              "type": "string",
+              "description": "CEL expression returning the key of a metric data point."
+            },
+            "traces": {
+              "type": "string",
+              "description": "CEL expression returning the key of a span."
+            }
+          },
+          "additionalProperties": false,
+          "type": "object",
+          "description": "CEL expressions per signal that return the key a record is numbered by,\ne.g. a tenant. Every signal counts on its own. Records of a signal\nwithout an expression, and records whose key is empty, pass unnumbered."
+        },
+        "epoch_attr": {
+          "type": "string",
+          "description": "Attribute that receives the epoch: a UUIDv7 created with the counter of\na key, which starts at 1 in every epoch.",
+          "default": "tram.seq.epoch"
+        },
+        "number_attr": {
+          "type": "string",
+          "description": "Attribute that receives the number of the event for the record's key.",
+          "default": "tram.seq.number"
+        },
+        "count_attr": {
+          "type": "string",
+          "description": "Attribute that receives how many records of the key the event holds.",
+          "default": "tram.seq.count"
+        },
+        "idle_ttl": {
+          "type": "string",
+          "description": "How long the counter of a key is kept without events, as a Go duration;\nthe next event of the key starts a new epoch. `0s` keeps every counter\nas long as the stage runs.",
+          "default": "0s"
+        },
+        "burn_markers": {
+          "type": "boolean",
+          "description": "Send a burn marker when an event fails after it was numbered: per log\nkey of the event, one log record with the attributes of the key's first\nrecord, its epoch and number and `burned_attr`, but no body and no\ncount. A sequence check, or any consumer, then counts the number as\nburned instead of lost. Only logs get markers, as a marker data point or\nspan would change the data of receivers that do not know it; needs\n`key.logs`."
+        },
+        "burned_attr": {
+          "type": "string",
+          "description": "Attribute that marks a burn marker, set to true.",
+          "default": "tram.seq.burned"
+        },
+        "close_markers": {
+          "type": "boolean",
+          "description": "Send a close marker when an epoch ends: when the stage stops, or\n`idle_ttl` or `max_keys` forgets a counter. Per log key, one log record\nwith the attributes, resource and scope of the first record of its\nepoch, the epoch, the epoch's next number and `closed_attr`, but no body\nand no count. As the highest number of its epoch, it reveals the numbers\nlost before it, to a sequence check or any consumer that looks for gaps.\nOnly logs get markers; needs `key.logs`."
+        },
+        "closed_attr": {
+          "type": "string",
+          "description": "Attribute that marks a close marker, set to true.",
+          "default": "tram.seq.closed"
+        },
+        "max_keys": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most keys counted at once; beyond it the key idle the longest is\nforgotten and starts a new epoch with its next event. 0 means no limit.",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "key"
+      ],
+      "title": "sequence stage",
+      "description": "Spec is the spec of a sequence stage."
+    }
+  },
+  {
+    "kind": "stage",
+    "type": "sequence_check",
+    "fields": [
+      {
+        "name": "epoch_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.epoch",
+        "description": "Attribute holding the epoch, as the sequence stage writes it"
+      },
+      {
+        "name": "number_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.number",
+        "description": "Attribute holding the number of the event for the record's key"
+      },
+      {
+        "name": "count_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.count",
+        "description": "Attribute holding how many records of the key the numbered event held"
+      },
+      {
+        "name": "burned_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.burned",
+        "description": "Attribute that marks a burn marker of the sequence stage: it settles its number as burned instead of lost"
+      },
+      {
+        "name": "closed_attr",
+        "type": "string",
+        "required": "No",
+        "default": "tram.seq.closed",
+        "description": "Attribute that marks a close marker of the sequence stage: the highest number of its epoch, which the stage sent when the epoch ended"
+      },
+      {
+        "name": "gap_timeout",
+        "type": "string",
+        "required": "No",
+        "default": "5m",
+        "description": "How long a missing number, or a number with records missing, may still arrive before it counts as lost or incomplete, as a Go duration"
+      },
+      {
+        "name": "idle_ttl",
+        "type": "string",
+        "required": "No",
+        "default": "0s",
+        "description": "How long an epoch is tracked without events, as a Go duration. `0s` tracks every epoch as long as the stage runs; a forgotten epoch starts anew with its next number, so a gap across the pause goes unseen"
+      },
+      {
+        "name": "key",
+        "type": "object",
+        "required": "No",
+        "description": "Optional CEL expressions per signal returning the key of a record, e.g. its tenant, to name it in the log when its numbers are lost. The epoch alone identifies the sequence; the key is only for people"
+      }
+    ],
+    "tables": [
+      {
+        "fields": [
+          {
+            "name": "epoch_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.epoch",
+            "description": "Attribute holding the epoch, as the sequence stage writes it"
+          },
+          {
+            "name": "number_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.number",
+            "description": "Attribute holding the number of the event for the record's key"
+          },
+          {
+            "name": "count_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.count",
+            "description": "Attribute holding how many records of the key the numbered event held"
+          },
+          {
+            "name": "burned_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.burned",
+            "description": "Attribute that marks a burn marker of the sequence stage: it settles its number as burned instead of lost"
+          },
+          {
+            "name": "closed_attr",
+            "type": "string",
+            "required": "No",
+            "default": "tram.seq.closed",
+            "description": "Attribute that marks a close marker of the sequence stage: the highest number of its epoch, which the stage sent when the epoch ended"
+          },
+          {
+            "name": "gap_timeout",
+            "type": "string",
+            "required": "No",
+            "default": "5m",
+            "description": "How long a missing number, or a number with records missing, may still arrive before it counts as lost or incomplete, as a Go duration"
+          },
+          {
+            "name": "idle_ttl",
+            "type": "string",
+            "required": "No",
+            "default": "0s",
+            "description": "How long an epoch is tracked without events, as a Go duration. `0s` tracks every epoch as long as the stage runs; a forgotten epoch starts anew with its next number, so a gap across the pause goes unseen"
+          },
+          {
+            "name": "key",
+            "type": "object",
+            "required": "No",
+            "description": "Optional CEL expressions per signal returning the key of a record, e.g. its tenant, to name it in the log when its numbers are lost. The epoch alone identifies the sequence; the key is only for people"
+          }
+        ]
+      },
+      {
+        "title": "Fields of `key`",
+        "fields": [
+          {
+            "name": "logs",
+            "type": "string",
+            "required": "No",
+            "description": "CEL expression returning the key of a log record"
+          },
+          {
+            "name": "metrics",
+            "type": "string",
+            "required": "No",
+            "description": "CEL expression returning the key of a metric data point"
+          },
+          {
+            "name": "traces",
+            "type": "string",
+            "required": "No",
+            "description": "CEL expression returning the key of a span"
+          }
+        ]
+      }
+    ],
+    "schema": {
+      "$id": "https://github.com/go-tram/tram/internal/adapters/stage/sequencecheck/spec",
+      "properties": {
+        "epoch_attr": {
+          "type": "string",
+          "description": "Attribute holding the epoch, as the sequence stage writes it.",
+          "default": "tram.seq.epoch"
+        },
+        "number_attr": {
+          "type": "string",
+          "description": "Attribute holding the number of the event for the record's key.",
+          "default": "tram.seq.number"
+        },
+        "count_attr": {
+          "type": "string",
+          "description": "Attribute holding how many records of the key the numbered event held.",
+          "default": "tram.seq.count"
+        },
+        "burned_attr": {
+          "type": "string",
+          "description": "Attribute that marks a burn marker of the sequence stage: it settles its\nnumber as burned instead of lost.",
+          "default": "tram.seq.burned"
+        },
+        "closed_attr": {
+          "type": "string",
+          "description": "Attribute that marks a close marker of the sequence stage: the highest\nnumber of its epoch, which the stage sent when the epoch ended.",
+          "default": "tram.seq.closed"
+        },
+        "gap_timeout": {
+          "type": "string",
+          "description": "How long a missing number, or a number with records missing, may still\narrive before it counts as lost or incomplete, as a Go duration.",
+          "default": "5m"
+        },
+        "idle_ttl": {
+          "type": "string",
+          "description": "How long an epoch is tracked without events, as a Go duration. `0s`\ntracks every epoch as long as the stage runs; a forgotten epoch starts\nanew with its next number, so a gap across the pause goes unseen.",
+          "default": "0s"
+        },
+        "key": {
+          "properties": {
+            "logs": {
+              "type": "string",
+              "description": "CEL expression returning the key of a log record."
+            },
+            "metrics": {
+              "type": "string",
+              "description": "CEL expression returning the key of a metric data point."
+            },
+            "traces": {
+              "type": "string",
+              "description": "CEL expression returning the key of a span."
+            }
+          },
+          "additionalProperties": false,
+          "type": "object",
+          "description": "Optional CEL expressions per signal returning the key of a record, e.g.\nits tenant, to name it in the log when its numbers are lost. The epoch\nalone identifies the sequence; the key is only for people."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "title": "sequence_check stage",
+      "description": "Spec is the spec of a sequence check stage."
+    }
+  },
+  {
+    "kind": "stage",
     "type": "batch",
     "fields": [
       {
@@ -3195,7 +3668,7 @@
           "name": "bucket",
           "type": "string",
           "required": "Yes",
-          "description": "Existing destination bucket"
+          "description": "Existing bucket"
         },
         {
           "name": "region",
@@ -3305,7 +3778,7 @@
             "name": "bucket",
             "type": "string",
             "required": "Yes",
-            "description": "Existing destination bucket"
+            "description": "Existing bucket"
           },
           {
             "name": "region",
@@ -3455,7 +3928,7 @@
             },
             "bucket": {
               "type": "string",
-              "description": "Existing destination bucket."
+              "description": "Existing bucket."
             },
             "region": {
               "type": "string",
@@ -3523,7 +3996,7 @@
         "name": "destination",
         "type": "object",
         "required": "Yes",
-        "description": "CEL expressions per signal (`logs`, `metrics`, `traces`, at least one) that return the destination of each record, e.g. the NATS subject. Signals without an expression are not sent"
+        "description": "CEL expressions per signal (`logs`, `metrics`, `traces`, at least one) that return the address of each record, e.g. the NATS subject. Signals without an expression are not sent"
       },
       {
         "name": "max_pending",
@@ -3675,7 +4148,7 @@
             "name": "destination",
             "type": "object",
             "required": "Yes",
-            "description": "CEL expressions per signal (`logs`, `metrics`, `traces`, at least one) that return the destination of each record, e.g. the NATS subject. Signals without an expression are not sent"
+            "description": "CEL expressions per signal (`logs`, `metrics`, `traces`, at least one) that return the address of each record, e.g. the NATS subject. Signals without an expression are not sent"
           },
           {
             "name": "max_pending",
@@ -3744,19 +4217,19 @@
             "name": "logs",
             "type": "string",
             "required": "One of `logs`, `metrics`, `traces`",
-            "description": "CEL expression returning the destination of a log record, e.g. the NATS subject"
+            "description": "CEL expression returning the address of a log record, e.g. the NATS subject"
           },
           {
             "name": "metrics",
             "type": "string",
             "required": "One of `metrics`, `logs`, `traces`",
-            "description": "CEL expression returning the destination of a metric data point"
+            "description": "CEL expression returning the address of a metric data point"
           },
           {
             "name": "traces",
             "type": "string",
             "required": "One of `traces`, `logs`, `metrics`",
-            "description": "CEL expression returning the destination of a span"
+            "description": "CEL expression returning the address of a span"
           }
         ]
       },
@@ -3773,7 +4246,7 @@
             "name": "logs",
             "type": "string",
             "required": "No",
-            "description": "CEL expression returning the key of a log record, with `destination.logs`. It has the same variables as the destination expression, without `partition`"
+            "description": "CEL expression returning the key of a log record, with `destination.logs`. It has the same variables as the `destination` expression, without `partition`"
           },
           {
             "name": "metrics",
@@ -4053,20 +4526,20 @@
           "properties": {
             "logs": {
               "type": "string",
-              "description": "CEL expression returning the destination of a log record, e.g. the NATS\nsubject."
+              "description": "CEL expression returning the address of a log record, e.g. the NATS\nsubject."
             },
             "metrics": {
               "type": "string",
-              "description": "CEL expression returning the destination of a metric data point."
+              "description": "CEL expression returning the address of a metric data point."
             },
             "traces": {
               "type": "string",
-              "description": "CEL expression returning the destination of a span."
+              "description": "CEL expression returning the address of a span."
             }
           },
           "additionalProperties": false,
           "type": "object",
-          "description": "CEL expressions per signal (`logs`, `metrics`, `traces`, at least one) that\nreturn the destination of each record, e.g. the NATS subject. Signals\nwithout an expression are not sent."
+          "description": "CEL expressions per signal (`logs`, `metrics`, `traces`, at least one) that\nreturn the address of each record, e.g. the NATS subject. Signals\nwithout an expression are not sent."
         },
         "max_pending": {
           "type": "integer",
@@ -4084,7 +4557,7 @@
             },
             "logs": {
               "type": "string",
-              "description": "CEL expression returning the key of a log record, with `destination.logs`.\nIt has the same variables as the destination expression, without\n`partition`."
+              "description": "CEL expression returning the key of a log record, with `destination.logs`.\nIt has the same variables as the `destination` expression, without\n`partition`."
             },
             "metrics": {
               "type": "string",

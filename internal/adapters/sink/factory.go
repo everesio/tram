@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	store "github.com/go-tram/tram/internal/adapters/objectstorage"
 	"github.com/go-tram/tram/internal/adapters/sink/broker"
 	"github.com/go-tram/tram/internal/adapters/sink/buffer"
 	"github.com/go-tram/tram/internal/adapters/sink/debug"
@@ -48,9 +49,13 @@ func NewFactory(logger *slog.Logger, opts ...Option) *Factory {
 	return f
 }
 
-// New creates the sink of spec. It ignores the line it belongs to:
-// sinks record no metrics of their own.
+// New creates the sink of spec for line.
+// Only those that keep claim checks or objects in object storage record
+// metrics of their own, in the groups of [store.MetricGroups].
 func (f *Factory) New(spec domain.SinkSpec, line domain.LineContext) (domain.Sink, error) {
+	if err := metricGroups(spec.Type).Check(spec.Metrics); err != nil {
+		return nil, err
+	}
 	switch spec.Type {
 	case broker.Type:
 		return broker.New(spec, f.validator, f.logger, line)
@@ -74,6 +79,9 @@ func (f *Factory) New(spec domain.SinkSpec, line domain.LineContext) (domain.Sin
 // stopped again. A buffer sink opens its queue in the factory's data
 // directory, so check with a data directory of its own.
 func (f *Factory) Check(spec domain.SinkSpec) error {
+	if err := metricGroups(spec.Type).Check(spec.Metrics); err != nil {
+		return err
+	}
 	if spec.Type == broker.Type {
 		return broker.Check(spec, f.validator)
 	}
@@ -82,4 +90,16 @@ func (f *Factory) Check(spec domain.SinkSpec) error {
 		return err
 	}
 	return s.Stop()
+}
+
+// metricGroups are the groups of the own metrics of the sinks of typ: those
+// of object storage for the sinks that keep objects or claim checks there,
+// none for the others.
+func metricGroups(typ string) domain.MetricGroups {
+	switch typ {
+	case broker.Type, objectstorage.Type:
+		return store.MetricGroups()
+	default:
+		return nil
+	}
 }
