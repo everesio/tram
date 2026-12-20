@@ -932,7 +932,7 @@ A line has one value per label, so labels add no series. The rules:
 
 - at most 16 labels
 - names are letters, digits and underscores, and do not start with a digit or `__`
-- `line`, `node`, `kind`, `signal`, `outcome`, `encoding`, `body` and `op` are TRAM's own and cannot be set
+- `line`, `node`, `kind`, `signal`, `outcome`, `encoding`, `body`, `op` and `use` are TRAM's own and cannot be set
 - values are at most 256 bytes
 
 A line with invalid labels is refused. Changing the labels rewires the line's stages and sinks but keeps its source running; the series with the old labels stay at their last value until TRAM restarts.
